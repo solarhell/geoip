@@ -109,7 +109,7 @@ jobs:
 
           /tmp/geoip-publisher --check-config --config "$CFG_FILE"
 
-          args=(--config "$CFG_FILE")
+          args=(--config "$CFG_FILE" --data-dir /tmp/geoip-data)
           if [[ -n "$ROLLBACK_REVISION" ]]; then
             args+=(--rollback "$ROLLBACK_REVISION")
           elif [[ "$FORCE_PUBLISH" == "true" ]]; then

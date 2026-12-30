@@ -68,6 +68,9 @@ func main() {
 		log.Error("load publisher config failed", "path", *cfgPath, "error", err)
 		os.Exit(1)
 	}
+	if d := strings.TrimSpace(*dataDirFlag); d != "" {
+		cfg.DataDir = d
+	}
 	if !*dryRun && len(cfg.Targets) == 0 {
 		log.Error("publisher config has no oss_targets")
 		os.Exit(1)
