@@ -50,20 +50,22 @@ curl -sS --unix-socket /run/geoip/geoipd.sock http://localhost/status
 curl -sS http://127.0.0.1:9089/metrics
 ```
 
-## Shared Go Client (`github.com/solarhell/geoip/client`)
+## Client SDKs (`sdks/`)
 
-A standalone **zero-dependency** Go submodule lives in [`client/`](client/):
+Official lightweight client SDKs live under [`sdks/`](sdks/), sharing identical semantics: mandatory `caller`/`purpose` observability headers (`[a-z0-9_-]{1,32}`), bounded TTL caching, and `WithPurpose` / `with_purpose` derivation.
+
+### Go SDK (`github.com/solarhell/geoip/sdks/go`)
+
+Zero third-party dependencies (Go standard library only), package name `geoipclient`:
 
 ```bash
-go get github.com/solarhell/geoip/client@v1.0.0
+go get github.com/solarhell/geoip/sdks/go@v1.0.0
 ```
 
-- Pure Go standard library (does not pull server/OSS/MMDB dependencies into consumers)
-- Built-in UDS/HTTP connection pool, bounded LRU TTL cache, and strict fail-open lookups
-- Enforces `Caller` and `Purpose` labels in `Config` (plus `client.WithPurpose(...)` for multi-purpose services)
-
 ```go
-c, err := client.New(client.Config{
+import geoipclient "github.com/solarhell/geoip/sdks/go"
+
+c, err := geoipclient.New(geoipclient.Config{
     Endpoint: "unix:///run/geoip/geoipd.sock",
     Caller:   "api-backend",
     Purpose:  "login_session",
@@ -74,7 +76,30 @@ if err != nil {
 defer c.Close()
 
 if res, ok := c.Lookup(ctx, "8.8.8.8"); ok {
-    fmt.Println(client.FormatLocation(res), res.ASN, res.ASNOrg)
+    fmt.Println(geoipclient.FormatLocation(res), res.ASN, res.ASNOrg)
+}
+```
+
+### Rust SDK (`sdks/rust`, crate `geoip-client`)
+
+Minimal dependencies (`tokio`, `serde`, `serde_json` — native async UDS & HTTP without heavy HTTP stacks):
+
+```toml
+[dependencies]
+geoip-client = { git = "https://github.com/solarhell/geoip", tag = "sdks/rust/v0.1.0" }
+```
+
+```rust
+use geoip_client::{Client, Config, format_location};
+
+let client = Client::new(Config::new(
+    "unix:///run/geoip/geoipd.sock",
+    "fetch-gateway",
+    "egress_timezone",
+))?;
+
+if let Some(res) = client.lookup_fail_open("8.8.8.8").await {
+    println!("{} {} {}", format_location(&res), res.timezone, res.asn);
 }
 ```
 

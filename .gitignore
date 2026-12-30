@@ -1,5 +1,10 @@
 GeoIP.conf
 *.mmdb
+*.xdb
 manifests/
 *.tar.gz
 .env*
+bin/geoipd
+bin/geoip-publisher
+sdks/rust/target/
+sdks/rust/Cargo.lock

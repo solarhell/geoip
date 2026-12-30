@@ -1,10 +1,10 @@
-// Package client provides a lightweight, zero-dependency Connect JSON over
+// Package geoipclient provides a lightweight, zero-dependency Connect JSON over
 // UDS/HTTP client for geoipd (/geoip.v1.GeoIPService/Lookup, /healthz, /status).
 //
 // It enforces caller/purpose observability headers (X-GeoIP-Caller and
 // X-GeoIP-Purpose), provides a concurrency-safe bounded LRU TTL cache, and is
 // strictly fail-open on lookups.
-package client
+package geoipclient
 
 import (
 	"bytes"

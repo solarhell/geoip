@@ -1,4 +1,4 @@
-package client_test
+package geoipclient_test
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	geoipclient "github.com/solarhell/geoip/client"
+	geoipclient "github.com/solarhell/geoip/sdks/go"
 )
 
 func TestValidationAndNilSafety(t *testing.T) {
@@ -57,7 +57,7 @@ func TestLookupHeadersCacheAndWithPurpose(t *testing.T) {
 		}
 		if r.URL.Path == "/status" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"service":"geoipd","version":"v1.0.0","sources":[{"name":"maxmind_city","loaded":true,"build_epoch":1798588800}]}`))
+			_, _ = w.Write([]byte(`{"service":"geoipd","version":"v1.1.0","sources":[{"name":"maxmind_city","loaded":true,"build_epoch":1798588800}]}`))
 			return
 		}
 		hits.Add(1)

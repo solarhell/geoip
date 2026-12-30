@@ -7,7 +7,7 @@ on:
     branches: [master]
 
 jobs:
-  test:
+  go:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,16 +16,29 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
-            client/go.mod
+            sdks/go/go.mod
       - name: Vet and test server/publisher
         run: |
           go vet ./...
           go test -race -count=1 ./...
           go build ./...
-      - name: Vet and test zero-dep Go client
-        working-directory: client
+      - name: Vet and test Go SDK (sdks/go)
+        working-directory: sdks/go
         run: |
           go vet ./...
           go test -race -count=1 ./...
       - name: Syntax check update-sources.sh
         run: bash -n bin/update-sources.sh
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy and test Rust SDK (sdks/rust)
+        working-directory: sdks/rust
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
