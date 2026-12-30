@@ -1,29 +1,32 @@
 #!/usr/bin/env bash
 # Update GeoIP upstream databases into GEOIP_DIR.
 #
-# Supports both official MaxMind credentials and open-source GitHub mirror URLs:
+# Supports official MaxMind credentials AND multi-mirror open-source GitHub URLs:
 #   1. MaxMind GeoLite2 (City / Country / ASN):
-#      - Official mode (default when GEOIP_CONF is readable, or MAXMIND_ACCOUNT_ID +
+#      - Official mode (when GEOIP_CONF is readable, or MAXMIND_ACCOUNT_ID +
 #        MAXMIND_LICENSE_KEY are set): uses `geoipupdate` with atomic replacement.
-#      - Open mirror mode (when MMDB_MIRROR_BASE or MMDB_CITY_URL is set): downloads
-#        .mmdb files directly via curl with ETag caching and atomic rename.
-#        Example: MMDB_MIRROR_BASE="https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download"
+#      - Open mirror mode (when MMDB_MIRROR_BASES / MMDB_MIRROR_BASE or per-file
+#        MMDB_*_URLS / MMDB_*_URL is set): tries URLs in order with per-URL ETag
+#        caching and atomic rename; first healthy mirror wins.
+#        Example:
+#          MMDB_MIRROR_BASES="https://mirror-a.example/download,https://mirror-b.example/download"
 #   2. ip2region v4/v6 XDB (CN supplement; set ENABLE_IP2REGION=false to skip):
-#      - Defaults to https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data
-#      - ETag-conditional; fetch failure warns and preserves existing local file.
+#      - Uses IP2REGION_BASES / IP2REGION_BASE (comma- or newline-separated fallback list;
+#        defaults to https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data).
+#      - Failure across all mirrors warns and preserves existing local file.
 set -euo pipefail
 
 GEOIP_CONF="${GEOIP_CONF:-/etc/geoip/GeoIP.conf}"
 GEOIP_DIR="${GEOIP_DIR:-/var/lib/geoip}"
 ETAG_DIR="${GEOIP_DIR}/.etags"
 
-MMDB_MIRROR_BASE="${MMDB_MIRROR_BASE:-}"
-MMDB_CITY_URL="${MMDB_CITY_URL:-}"
-MMDB_COUNTRY_URL="${MMDB_COUNTRY_URL:-}"
-MMDB_ASN_URL="${MMDB_ASN_URL:-}"
+MMDB_MIRROR_BASES="${MMDB_MIRROR_BASES:-${MMDB_MIRROR_BASE:-}}"
+MMDB_CITY_URLS="${MMDB_CITY_URLS:-${MMDB_CITY_URL:-}}"
+MMDB_COUNTRY_URLS="${MMDB_COUNTRY_URLS:-${MMDB_COUNTRY_URL:-}}"
+MMDB_ASN_URLS="${MMDB_ASN_URLS:-${MMDB_ASN_URL:-}}"
 
 ENABLE_IP2REGION="${ENABLE_IP2REGION:-true}"
-IP2REGION_BASE="${IP2REGION_BASE:-https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data}"
+IP2REGION_BASES="${IP2REGION_BASES:-${IP2REGION_BASE:-https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data}}"
 
 mkdir -p "$GEOIP_DIR" "$ETAG_DIR"
 
@@ -35,13 +38,45 @@ cleanup() {
 }
 trap cleanup EXIT
 
-fetch_with_etag() {
+# Split comma- or newline-separated URL list into trimmed non-empty lines.
+split_list() {
+  local raw="$1"
+  printf '%s\n' "$raw" | tr ',' '\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d'
+}
+
+# Build candidate URL list for a file from explicit per-file URLs + base mirrors.
+build_candidates() {
+  local explicit="$1"
+  local bases="$2"
+  local filename="$3"
+  if [[ -n "$explicit" ]]; then
+    split_list "$explicit"
+  fi
+  if [[ -n "$bases" ]]; then
+    while IFS= read -r base; do
+      printf '%s/%s\n' "${base%/}" "$filename"
+    done < <(split_list "$bases")
+  fi
+}
+
+# Hash URL so each mirror keeps its own ETag file (never cross-send ETags between mirrors).
+url_key() {
+  local url="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$url" | sha256sum | cut -c1-16
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$url" | shasum -a 256 | cut -c1-16
+  else
+    printf '%s' "$url" | cksum | awk '{print $1}'
+  fi
+}
+
+fetch_one_url() {
   local url="$1"
   local dest="$2"
-  local fatal="$3"
   local name
   name="$(basename "$dest")"
-  local etag="${ETAG_DIR}/${name}.etag"
+  local etag="${ETAG_DIR}/${name}.$(url_key "$url").etag"
   local etag_tmp="${etag}.tmp.$$"
   local tmp="${dest}.tmp.$$"
 
@@ -55,22 +90,48 @@ fetch_with_etag() {
       chmod 0644 "$tmp"
       mv -f "$tmp" "$dest"
       mv -f "$etag_tmp" "$etag"
-      echo "updated ${name}"
+      echo "updated ${name} from ${url}"
     else
       rm -f "$tmp" "$etag_tmp"
-      echo "unchanged ${name}"
+      echo "unchanged ${name} (${url})"
     fi
-  else
-    rm -f "$tmp" "$etag_tmp"
-    if [[ "$fatal" == "true" ]]; then
-      echo "error: failed to fetch ${url}" >&2
-      return 1
-    fi
-    echo "warning: failed to fetch ${url}; keeping existing ${dest}" >&2
+    return 0
   fi
+
+  rm -f "$tmp" "$etag_tmp"
+  echo "warning: mirror failed for ${name}: ${url}" >&2
+  return 1
 }
 
-# 1. MaxMind GeoLite2 (official geoipupdate OR configured open mirror URLs).
+fetch_from_mirrors() {
+  local dest="$1"
+  local fatal="$2"
+  shift 2
+  local name
+  name="$(basename "$dest")"
+  local tried=0
+
+  local url
+  for url in "$@"; do
+    [[ -z "$url" ]] && continue
+    tried=$((tried + 1))
+    if fetch_one_url "$url" "$dest"; then
+      return 0
+    fi
+  done
+
+  if [[ "$tried" -eq 0 ]]; then
+    return 0
+  fi
+  if [[ "$fatal" == "true" ]]; then
+    echo "error: all ${tried} mirror(s) failed for ${name}" >&2
+    return 1
+  fi
+  echo "warning: all ${tried} mirror(s) failed for ${name}; keeping existing ${dest}" >&2
+  return 0
+}
+
+# 1. MaxMind GeoLite2 (official geoipupdate OR multi-mirror open URLs).
 if [[ -n "${MAXMIND_ACCOUNT_ID:-}" && -n "${MAXMIND_LICENSE_KEY:-}" ]]; then
   TMP_CONF="$(mktemp)"
   chmod 0600 "$TMP_CONF"
@@ -83,28 +144,33 @@ EOF
   geoipupdate -f "$TMP_CONF" -d "$GEOIP_DIR" -o
 elif [[ -r "$GEOIP_CONF" ]]; then
   geoipupdate -f "$GEOIP_CONF" -d "$GEOIP_DIR" -o
-elif [[ -n "$MMDB_MIRROR_BASE" || -n "$MMDB_CITY_URL" ]]; then
-  base="${MMDB_MIRROR_BASE%/}"
-  city_url="${MMDB_CITY_URL:-${base}/GeoLite2-City.mmdb}"
-  country_url="${MMDB_COUNTRY_URL:-${base:+${base}/GeoLite2-Country.mmdb}}"
-  asn_url="${MMDB_ASN_URL:-${base:+${base}/GeoLite2-ASN.mmdb}}"
+elif [[ -n "$MMDB_MIRROR_BASES" || -n "$MMDB_CITY_URLS" ]]; then
+  city_urls=()
+  while IFS= read -r u; do city_urls+=("$u"); done < <(build_candidates "$MMDB_CITY_URLS" "$MMDB_MIRROR_BASES" "GeoLite2-City.mmdb")
+  country_urls=()
+  while IFS= read -r u; do country_urls+=("$u"); done < <(build_candidates "$MMDB_COUNTRY_URLS" "$MMDB_MIRROR_BASES" "GeoLite2-Country.mmdb")
+  asn_urls=()
+  while IFS= read -r u; do asn_urls+=("$u"); done < <(build_candidates "$MMDB_ASN_URLS" "$MMDB_MIRROR_BASES" "GeoLite2-ASN.mmdb")
 
-  fetch_with_etag "$city_url" "${GEOIP_DIR}/GeoLite2-City.mmdb" "true"
-  if [[ -n "$country_url" ]]; then
-    fetch_with_etag "$country_url" "${GEOIP_DIR}/GeoLite2-Country.mmdb" "false"
+  fetch_from_mirrors "${GEOIP_DIR}/GeoLite2-City.mmdb" "true" "${city_urls[@]}"
+  if [[ "${#country_urls[@]}" -gt 0 ]]; then
+    fetch_from_mirrors "${GEOIP_DIR}/GeoLite2-Country.mmdb" "false" "${country_urls[@]}"
   fi
-  if [[ -n "$asn_url" ]]; then
-    fetch_with_etag "$asn_url" "${GEOIP_DIR}/GeoLite2-ASN.mmdb" "false"
+  if [[ "${#asn_urls[@]}" -gt 0 ]]; then
+    fetch_from_mirrors "${GEOIP_DIR}/GeoLite2-ASN.mmdb" "false" "${asn_urls[@]}"
   fi
 else
-  echo "error: configure MaxMind credentials (GEOIP_CONF or MAXMIND_ACCOUNT_ID+MAXMIND_LICENSE_KEY) or set MMDB_MIRROR_BASE/MMDB_CITY_URL" >&2
+  echo "error: configure MaxMind credentials (GEOIP_CONF or MAXMIND_ACCOUNT_ID+MAXMIND_LICENSE_KEY) or set MMDB_MIRROR_BASES/MMDB_CITY_URLS" >&2
   exit 1
 fi
 
-# 2. ip2region CN supplement (ETag-conditional; failure keeps previous file).
-if [[ "${ENABLE_IP2REGION,,}" != "false" && "${ENABLE_IP2REGION}" != "0" ]]; then
+# 2. ip2region CN supplement (multi-mirror ETag-conditional; failure keeps previous file).
+enable_ip2region_lc="$(printf '%s' "$ENABLE_IP2REGION" | tr '[:upper:]' '[:lower:]')"
+if [[ "$enable_ip2region_lc" != "false" && "$enable_ip2region_lc" != "0" ]]; then
   for f in ip2region_v4.xdb ip2region_v6.xdb; do
-    fetch_with_etag "${IP2REGION_BASE%/}/${f}" "${GEOIP_DIR}/${f}" "false"
+    xdb_urls=()
+    while IFS= read -r u; do xdb_urls+=("$u"); done < <(build_candidates "" "$IP2REGION_BASES" "$f")
+    fetch_from_mirrors "${GEOIP_DIR}/${f}" "false" "${xdb_urls[@]}"
   done
 fi
 

@@ -83,8 +83,8 @@ if res, ok := c.Lookup(ctx, "8.8.8.8"); ok {
 `bin/update-sources.sh` works identically in **GitHub Actions** and **self-hosted servers**:
 
 - **MaxMind official credentials**: provide `GEOIP_CONF` or env vars `MAXMIND_ACCOUNT_ID` + `MAXMIND_LICENSE_KEY` (uses `geoipupdate`).
-- **Open-source GitHub mirror**: omit MaxMind credentials and set `MMDB_MIRROR_BASE` (e.g. a GitHub release base URL serving `GeoLite2-City.mmdb` / `GeoLite2-Country.mmdb` / `GeoLite2-ASN.mmdb`) or per-file `MMDB_CITY_URL` / `MMDB_COUNTRY_URL` / `MMDB_ASN_URL`.
-- **ip2region**: fetched from `IP2REGION_BASE` (defaults to `lionsoul2014/ip2region` master); set `ENABLE_IP2REGION=false` to disable.
+- **Open-source GitHub mirrors (multi-mirror fallback)**: omit MaxMind credentials and set `MMDB_MIRROR_BASES` (comma- or newline-separated list of base URLs serving `GeoLite2-City.mmdb` / `GeoLite2-Country.mmdb` / `GeoLite2-ASN.mmdb`) and/or per-file `MMDB_CITY_URLS` / `MMDB_COUNTRY_URLS` / `MMDB_ASN_URLS`. Mirrors are tried in order with independent per-URL ETag caches; the first healthy mirror wins.
+- **ip2region**: fetched from `IP2REGION_BASES` (comma- or newline-separated fallback list, defaulting to `lionsoul2014/ip2region` master); set `ENABLE_IP2REGION=false` to disable.
 
 ### Option A: GitHub Actions (+ Cloudflare Cron)
 

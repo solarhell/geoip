@@ -55,11 +55,16 @@ jobs:
           MAXMIND_ACCOUNT_ID: ${{ secrets.MAXMIND_ACCOUNT_ID }}
           MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
           MAXMIND_EDITION_IDS: ${{ vars.MAXMIND_EDITION_IDS }}
+          MMDB_MIRROR_BASES: ${{ vars.MMDB_MIRROR_BASES }}
           MMDB_MIRROR_BASE: ${{ vars.MMDB_MIRROR_BASE }}
+          MMDB_CITY_URLS: ${{ vars.MMDB_CITY_URLS }}
           MMDB_CITY_URL: ${{ vars.MMDB_CITY_URL }}
+          MMDB_COUNTRY_URLS: ${{ vars.MMDB_COUNTRY_URLS }}
           MMDB_COUNTRY_URL: ${{ vars.MMDB_COUNTRY_URL }}
+          MMDB_ASN_URLS: ${{ vars.MMDB_ASN_URLS }}
           MMDB_ASN_URL: ${{ vars.MMDB_ASN_URL }}
           ENABLE_IP2REGION: ${{ vars.ENABLE_IP2REGION }}
+          IP2REGION_BASES: ${{ vars.IP2REGION_BASES }}
           IP2REGION_BASE: ${{ vars.IP2REGION_BASE }}
         run: bash bin/update-sources.sh
 
