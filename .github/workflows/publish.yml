@@ -3,9 +3,9 @@ name: Publish GeoIP Databases
 # Security: NEVER trigger on pull_request so external PRs cannot access secrets.
 on:
   schedule:
-    # Daily at 03:17 UTC. Pair with examples/cloudflare-cron/ to avoid GitHub's
-    # 60-day schedule auto-disable on public repositories with infrequent commits.
-    - cron: "17 3 * * *"
+    # Twice daily at 03:17 UTC and 09:17 UTC. Pair with examples/cloudflare-cron/
+    # to avoid GitHub's 60-day schedule auto-disable on public repositories.
+    - cron: "17 3,9 * * *"
   workflow_dispatch:
     inputs:
       rollback_revision:

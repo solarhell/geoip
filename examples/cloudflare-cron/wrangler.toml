@@ -3,8 +3,8 @@ main = "worker.js"
 compatibility_date = "2026-01-01"
 
 [triggers]
-# Daily at 03:17 UTC
-crons = ["17 3 * * *"]
+# Twice daily at 03:17 UTC (City/Country + FyraLabs/Skiddle-ID) and 09:17 UTC (daily ASN + P3TERX)
+crons = ["17 3,9 * * *"]
 
 [vars]
 GITHUB_REPO = "YOUR_USER/geoip"
