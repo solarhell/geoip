@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -351,5 +352,68 @@ func TestCallerPurposeObservabilityAndCardinalityCap(t *testing.T) {
 	}
 	if otherCount == 0 {
 		t.Fatalf("expected overflow folded into other/other, got %+v", callers)
+	}
+}
+
+func TestLookupErrorRateLimitedLogging(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	now := time.Unix(1798600000, 0)
+
+	res := resolver.New(provider.Set{City: fakeCityProvider{}}, nil)
+	srv := New(res, Options{
+		Version:          "v1.2.0",
+		Logger:           logger,
+		Now:              func() time.Time { return now },
+		ErrorLogInterval: time.Minute,
+	})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	doLookup := func(ip string) {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/geoip.v1.GeoIPService/Lookup", bytes.NewBufferString(`{"ip":"`+ip+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Connect-Protocol-Version", "1")
+		req.Header.Set(HeaderCaller, "auth-service")
+		req.Header.Set(HeaderPurpose, "account_profile")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+
+	// not_found should not emit WARN logs.
+	doLookup("1.1.1.1")
+	if buf.Len() != 0 {
+		t.Fatalf("expected no WARN for not_found, got %s", buf.String())
+	}
+
+	// invalid_argument emits once immediately, suppresses within window, and never logs raw input.
+	doLookup("secret-bad-ip-123")
+	now = now.Add(10 * time.Second)
+	doLookup("secret-bad-ip-456")
+	doLookup("secret-bad-ip-789")
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 WARN line within interval, got %d:\n%s", len(lines), buf.String())
+	}
+	if strings.Contains(buf.String(), "secret-bad-ip") {
+		t.Fatalf("log leaked raw caller IP input:\n%s", buf.String())
+	}
+	if !strings.Contains(lines[0], `"caller":"auth-service"`) || !strings.Contains(lines[0], `"code":"invalid_argument"`) || !strings.Contains(lines[0], `"suppressed":0`) {
+		t.Fatalf("unexpected first WARN line: %s", lines[0])
+	}
+
+	// Next error after interval emits with suppressed=2.
+	now = now.Add(55 * time.Second)
+	doLookup("secret-bad-ip-999")
+	lines = strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 WARN lines after interval, got %d:\n%s", len(lines), buf.String())
+	}
+	if !strings.Contains(lines[1], `"suppressed":2`) {
+		t.Fatalf("expected suppressed=2 on second WARN line: %s", lines[1])
 	}
 }

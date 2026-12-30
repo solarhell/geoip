@@ -25,6 +25,8 @@ pub const DEFAULT_CACHE_SIZE: usize = 4096;
 pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
 /// Default shorter cache TTL for HTTP 404 / empty responses.
 pub const DEFAULT_NOT_FOUND_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Default minimum interval between rate-limited error logs.
+pub const DEFAULT_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
 /// HTTP header identifying the calling service.
 pub const HEADER_CALLER: &str = "X-GeoIP-Caller";
@@ -747,6 +749,61 @@ fn flex_i64(val: Option<&Value>) -> i64 {
     }
 }
 
+/// Monotonic, thread-safe error log rate limiter.
+///
+/// Emits the first error immediately (`Some(0)`), suppresses subsequent errors
+/// within `interval`, and reports how many errors were suppressed on the next
+/// emission (`Some(suppressed)`).
+pub struct ErrorRateLimiter {
+    interval: Duration,
+    state: Mutex<ErrorRateState>,
+}
+
+struct ErrorRateState {
+    last_emit: Option<Instant>,
+    suppressed: u64,
+}
+
+impl ErrorRateLimiter {
+    /// Creates a limiter with the given minimum emission interval
+    /// (zero uses [`DEFAULT_ERROR_LOG_INTERVAL`]).
+    pub fn new(interval: Duration) -> Self {
+        let interval = if interval.is_zero() {
+            DEFAULT_ERROR_LOG_INTERVAL
+        } else {
+            interval
+        };
+        Self {
+            interval,
+            state: Mutex::new(ErrorRateState {
+                last_emit: None,
+                suppressed: 0,
+            }),
+        }
+    }
+
+    /// Returns `Some(suppressed)` if an error log should be emitted now, or
+    /// `None` if it was suppressed within the current window.
+    pub fn allow(&self) -> Option<u64> {
+        self.allow_at(Instant::now())
+    }
+
+    /// Deterministic version of [`Self::allow`] taking an explicit timestamp.
+    pub fn allow_at(&self, now: Instant) -> Option<u64> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = guard.last_emit
+            && now.saturating_duration_since(last) < self.interval
+        {
+            guard.suppressed = guard.suppressed.saturating_add(1);
+            return None;
+        }
+        guard.last_emit = Some(now);
+        let dropped = guard.suppressed;
+        guard.suppressed = 0;
+        Some(dropped)
+    }
+}
+
 /// Formats a [`Resolved`] record into a human-friendly location string matching the Go SDK:
 /// - CN: deduplicated region + Chinese city (or `"中国"` when both are empty);
 /// - non-CN: deduplicated country + region + city;
@@ -1019,5 +1076,17 @@ mod tests {
 
         srv.await.expect("server");
         let _ = std::fs::remove_file(&sock_path);
+    }
+
+    #[test]
+    fn rate_limits_errors() {
+        let limiter = ErrorRateLimiter::new(Duration::from_secs(60));
+        let t0 = Instant::now();
+        assert_eq!(limiter.allow_at(t0), Some(0));
+        assert_eq!(limiter.allow_at(t0 + Duration::from_secs(10)), None);
+        assert_eq!(limiter.allow_at(t0 + Duration::from_secs(59)), None);
+        assert_eq!(limiter.allow_at(t0 + Duration::from_secs(60)), Some(2));
+        assert_eq!(limiter.allow_at(t0 + Duration::from_secs(61)), None);
+        assert_eq!(limiter.allow_at(t0 + Duration::from_secs(125)), Some(1));
     }
 }

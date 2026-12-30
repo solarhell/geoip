@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +36,8 @@ const (
 	DefaultCacheTTL = 5 * time.Minute
 	// DefaultNotFoundCacheTTL is the default shorter cache TTL for 404/empty records.
 	DefaultNotFoundCacheTTL = time.Minute
+	// DefaultErrorLogInterval is the default minimum interval between rate-limited error logs.
+	DefaultErrorLogInterval = time.Minute
 
 	// HeaderCaller identifies the calling service on every geoipd request.
 	HeaderCaller = "X-GeoIP-Caller"
@@ -427,6 +430,56 @@ func (c *Client) setObservabilityHeaders(req *http.Request) {
 func (c *Client) reportError(ctx context.Context, op string, err error) {
 	if c.onError != nil && err != nil {
 		c.onError(ctx, op, err)
+	}
+}
+
+// RateLimitOnError wraps an error callback so it fires at most once per interval,
+// passing the number of suppressed errors since the previous invocation.
+// If interval <= 0, DefaultErrorLogInterval (1m) is used. If fn is nil, it returns nil.
+func RateLimitOnError(
+	interval time.Duration,
+	fn func(ctx context.Context, op string, err error, suppressed uint64),
+) func(ctx context.Context, op string, err error) {
+	return RateLimitOnErrorWithClock(interval, nil, fn)
+}
+
+// RateLimitOnErrorWithClock is like RateLimitOnError with a custom clock (primarily for tests).
+func RateLimitOnErrorWithClock(
+	interval time.Duration,
+	now func() time.Time,
+	fn func(ctx context.Context, op string, err error, suppressed uint64),
+) func(ctx context.Context, op string, err error) {
+	if fn == nil {
+		return nil
+	}
+	if interval <= 0 {
+		interval = DefaultErrorLogInterval
+	}
+	if now == nil {
+		now = time.Now
+	}
+	var lastUnixNano atomic.Int64
+	var suppressed atomic.Uint64
+	return func(ctx context.Context, op string, err error) {
+		if err == nil {
+			return
+		}
+		nowNano := now().UnixNano()
+		if nowNano <= 0 {
+			nowNano = 1
+		}
+		for {
+			prev := lastUnixNano.Load()
+			if prev != 0 && nowNano-prev < interval.Nanoseconds() {
+				suppressed.Add(1)
+				return
+			}
+			if lastUnixNano.CompareAndSwap(prev, nowNano) {
+				dropped := suppressed.Swap(0)
+				fn(ctx, op, err, dropped)
+				return
+			}
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package geoipclient_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -196,5 +197,38 @@ func TestFormatLocation(t *testing.T) {
 		if got := geoipclient.FormatLocation(tc.in); got != tc.want {
 			t.Fatalf("FormatLocation(%+v) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestRateLimitOnError(t *testing.T) {
+	if got := geoipclient.RateLimitOnError(time.Minute, nil); got != nil {
+		t.Fatal("expected nil callback for nil fn")
+	}
+
+	now := time.Unix(1798600000, 0)
+	type event struct {
+		op         string
+		suppressed uint64
+	}
+	var events []event
+	cb := geoipclient.RateLimitOnErrorWithClock(time.Minute, func() time.Time { return now }, func(_ context.Context, op string, _ error, suppressed uint64) {
+		events = append(events, event{op: op, suppressed: suppressed})
+	})
+
+	errBoom := errors.New("boom")
+	cb(context.Background(), "lookup", errBoom)
+	now = now.Add(10 * time.Second)
+	cb(context.Background(), "lookup", errBoom)
+	cb(context.Background(), "lookup", errBoom)
+	now = now.Add(49 * time.Second)
+	cb(context.Background(), "lookup", errBoom)
+	if len(events) != 1 || events[0].suppressed != 0 {
+		t.Fatalf("expected 1 emission within window, got %+v", events)
+	}
+
+	now = now.Add(2 * time.Second)
+	cb(context.Background(), "status", errBoom)
+	if len(events) != 2 || events[1].op != "status" || events[1].suppressed != 3 {
+		t.Fatalf("expected 2nd emission with suppressed=3, got %+v", events)
 	}
 }

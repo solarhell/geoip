@@ -32,10 +32,11 @@ const (
 	// HeaderPurpose identifies the bounded use case (e.g. "login_audit", "login_session").
 	HeaderPurpose = "X-GeoIP-Purpose"
 
-	maxCallerLabelLen = 32
-	maxCallerPairs    = 64
-	labelUnknown      = "unknown"
-	labelOther        = "other"
+	maxCallerLabelLen       = 32
+	maxCallerPairs          = 64
+	defaultErrorLogInterval = time.Minute
+	labelUnknown            = "unknown"
+	labelOther              = "other"
 )
 
 type callerKey struct {
@@ -168,22 +169,75 @@ func callerFromContext(ctx context.Context) callerKey {
 	return callerKey{Caller: labelUnknown, Purpose: labelUnknown}
 }
 
+type errorLogKey struct {
+	Caller  string
+	Purpose string
+	Code    string
+}
+
+type errorLogState struct {
+	lastEmit   time.Time
+	suppressed uint64
+}
+
+type errorLogLimiter struct {
+	mu       sync.Mutex
+	interval time.Duration
+	entries  map[errorLogKey]*errorLogState
+}
+
+func newErrorLogLimiter(interval time.Duration) *errorLogLimiter {
+	if interval <= 0 {
+		interval = defaultErrorLogInterval
+	}
+	return &errorLogLimiter{
+		interval: interval,
+		entries:  make(map[errorLogKey]*errorLogState),
+	}
+}
+
+func (l *errorLogLimiter) allow(key errorLogKey, now time.Time) (bool, uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st, ok := l.entries[key]
+	if !ok {
+		if len(l.entries) >= maxCallerPairs {
+			key = errorLogKey{Caller: labelOther, Purpose: labelOther, Code: key.Code}
+			st, ok = l.entries[key]
+		}
+		if !ok {
+			st = &errorLogState{}
+			l.entries[key] = st
+		}
+	}
+	if !st.lastEmit.IsZero() && now.Sub(st.lastEmit) < l.interval {
+		st.suppressed++
+		return false, 0
+	}
+	st.lastEmit = now
+	dropped := st.suppressed
+	st.suppressed = 0
+	return true, dropped
+}
+
 type Server struct {
-	res     *resolver.Resolver
-	sync    *geosync.Syncer
-	version string
-	log     *slog.Logger
-	now     func() time.Time
-	queries atomic.Uint64
-	errors  atomic.Uint64
-	callers *callerTracker
+	res      *resolver.Resolver
+	sync     *geosync.Syncer
+	version  string
+	log      *slog.Logger
+	now      func() time.Time
+	queries  atomic.Uint64
+	errors   atomic.Uint64
+	callers  *callerTracker
+	errLimit *errorLogLimiter
 }
 
 type Options struct {
-	Sync    *geosync.Syncer
-	Version string
-	Logger  *slog.Logger
-	Now     func() time.Time
+	Sync             *geosync.Syncer
+	Version          string
+	Logger           *slog.Logger
+	Now              func() time.Time
+	ErrorLogInterval time.Duration
 }
 
 type HealthResponse struct {
@@ -225,12 +279,13 @@ func New(res *resolver.Resolver, opts Options) *Server {
 		nowFn = time.Now
 	}
 	return &Server{
-		res:     res,
-		sync:    opts.Sync,
-		version: ver,
-		log:     log,
-		now:     nowFn,
-		callers: newCallerTracker(),
+		res:      res,
+		sync:     opts.Sync,
+		version:  ver,
+		log:      log,
+		now:      nowFn,
+		callers:  newCallerTracker(),
+		errLimit: newErrorLogLimiter(opts.ErrorLogInterval),
 	}
 }
 
@@ -365,13 +420,36 @@ func mapErr(err error) (error, string) {
 	}
 }
 
+func (s *Server) logLookupError(meta callerKey, code, reason string, now time.Time) {
+	if code != "internal" && code != "invalid_argument" {
+		return
+	}
+	allow, suppressed := s.errLimit.allow(errorLogKey{
+		Caller:  meta.Caller,
+		Purpose: meta.Purpose,
+		Code:    code,
+	}, now)
+	if !allow {
+		return
+	}
+	s.log.Warn("geoip lookup failed",
+		"caller", meta.Caller,
+		"purpose", meta.Purpose,
+		"code", code,
+		"reason", reason,
+		"suppressed", suppressed,
+	)
+}
+
 func (s *Server) Lookup(ctx context.Context, req *geoipv1.LookupRequest) (*geoipv1.LookupResponse, error) {
 	meta := callerFromContext(ctx)
-	nowUnix := s.now().Unix()
+	now := s.now()
+	nowUnix := now.Unix()
 	s.queries.Add(1)
 	if strings.TrimSpace(req.GetIp()) == "" {
 		s.errors.Add(1)
 		s.callers.record(meta, "invalid_argument", nowUnix)
+		s.logLookupError(meta, "invalid_argument", "ip is required", now)
 		return nil, connect.NewError(connect.CodeInvalidArgument, "ip is required")
 	}
 	resp, err := s.res.Lookup(req.GetIp())
@@ -379,6 +457,12 @@ func (s *Server) Lookup(ctx context.Context, req *geoipv1.LookupRequest) (*geoip
 		s.errors.Add(1)
 		connErr, code := mapErr(err)
 		s.callers.record(meta, code, nowUnix)
+		reason := err.Error()
+		if code == "invalid_argument" {
+			// Avoid logging raw caller-supplied IP strings (PII / unbounded input).
+			reason = resolver.ErrInvalidIP.Error()
+		}
+		s.logLookupError(meta, code, reason, now)
 		return nil, connErr
 	}
 	s.callers.record(meta, "", nowUnix)
