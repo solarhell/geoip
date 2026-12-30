@@ -39,9 +39,16 @@ jobs:
         run: go build -trimpath -o /tmp/geoip-publisher ./cmd/geoip-publisher
 
       - name: Install geoipupdate (when MaxMind credentials are configured)
-        if: ${{ inputs.rollback_revision == '' && secrets.MAXMIND_ACCOUNT_ID != '' && secrets.MAXMIND_LICENSE_KEY != '' }}
+        if: ${{ inputs.rollback_revision == '' }}
+        env:
+          MAXMIND_ACCOUNT_ID: ${{ secrets.MAXMIND_ACCOUNT_ID }}
+          MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
         run: |
           set -euo pipefail
+          if [[ -z "${MAXMIND_ACCOUNT_ID}" || -z "${MAXMIND_LICENSE_KEY}" ]]; then
+            echo "MaxMind credentials not set; skipping geoipupdate install (mirror-only mode)"
+            exit 0
+          fi
           VER="7.1.0"
           curl -fsSL "https://github.com/maxmind/geoipupdate/releases/download/v${VER}/geoipupdate_${VER}_linux_amd64.tar.gz" \
             | tar -xz --strip-components=1 -C /tmp "geoipupdate_${VER}_linux_amd64/geoipupdate"
