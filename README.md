@@ -80,10 +80,11 @@ if res, ok := c.Lookup(ctx, "8.8.8.8"); ok {
 
 ## Database Updates & Publishing
 
-`bin/update-sources.sh` works identically in **GitHub Actions** and **self-hosted servers**:
+`bin/update-sources.sh` + `geoip-publisher` work identically in **GitHub Actions** and **self-hosted servers**, using a **freshest-wins + never-downgrade** pipeline:
 
-- **MaxMind official credentials**: provide `GEOIP_CONF` or env vars `MAXMIND_ACCOUNT_ID` + `MAXMIND_LICENSE_KEY` (uses `geoipupdate`).
-- **Open-source GitHub mirrors (multi-mirror fallback)**: omit MaxMind credentials and set `MMDB_MIRROR_BASES` (comma- or newline-separated list of base URLs serving `GeoLite2-City.mmdb` / `GeoLite2-Country.mmdb` / `GeoLite2-ASN.mmdb`) and/or per-file `MMDB_CITY_URLS` / `MMDB_COUNTRY_URLS` / `MMDB_ASN_URLS`. Mirrors are tried in order with independent per-URL ETag caches; the first healthy mirror wins.
+- **Combine all sources freely**: configure official MaxMind credentials (`GEOIP_CONF` or `MAXMIND_ACCOUNT_ID` + `MAXMIND_LICENSE_KEY`) **and/or** any number of open-source GitHub mirrors (`MMDB_MIRROR_BASES` / `MMDB_CITY_URLS` / `MMDB_COUNTRY_URLS` / `MMDB_ASN_URLS`).
+- **Freshest valid `build_epoch` wins**: `update-sources.sh` fetches each source into its own candidate directory (with per-URL ETag caching) and runs `geoip-publisher --select-best`, which validates every `.mmdb` and installs the valid candidate with the **highest `build_epoch`** (tie-breaking in favor of official MaxMind). Corrupt or stale mirrors are automatically ignored.
+- **Monotonic & carry-forward OSS guard**: before updating `index.json`, `geoip-publisher` compares every artifact against the live OSS `index.json` — refusing to downgrade any MMDB to an older `build_epoch` (unless `--allow-downgrade` or `--rollback <revision>` is explicitly passed) and carrying forward live remote entries if a stateless runner temporarily fails to fetch an optional file such as `ip2region`.
 - **ip2region**: fetched from `IP2REGION_BASES` (comma- or newline-separated fallback list, defaulting to `lionsoul2014/ip2region` master); set `ENABLE_IP2REGION=false` to disable.
 
 ### Option A: GitHub Actions (+ Cloudflare Cron)

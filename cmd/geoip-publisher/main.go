@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -23,9 +25,43 @@ func main() {
 	checkConfig := flag.Bool("check-config", false, "validate config and exit")
 	dryRun := flag.Bool("dry-run", false, "validate local artifacts and build index without uploading")
 	force := flag.Bool("force", false, "publish even if remote generation matches")
+	allowDowngrade := flag.Bool("allow-downgrade", false, "allow publishing MMDB files with older build_epoch than remote index")
 	rollbackRev := flag.String("rollback", "", "restore a previous history revision (e.g. 20261230-58c6c234) as index.json across all targets")
+	selectBestDir := flag.String("select-best", "", "select freshest valid DBs across subdirectories of this candidate dir into --data-dir and exit")
+	dataDirFlag := flag.String("data-dir", "", "destination data directory for --select-best")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if candRoot := strings.TrimSpace(*selectBestDir); candRoot != "" {
+		outDir := strings.TrimSpace(*dataDirFlag)
+		if outDir == "" {
+			log.Error("--select-best requires --data-dir")
+			os.Exit(1)
+		}
+		entries, err := os.ReadDir(candRoot)
+		if err != nil {
+			log.Error("read candidates dir failed", "dir", candRoot, "error", err)
+			os.Exit(1)
+		}
+		var dirs []string
+		for _, e := range entries {
+			if e.IsDir() {
+				dirs = append(dirs, filepath.Join(candRoot, e.Name()))
+			}
+		}
+		sort.Strings(dirs)
+		selected, err := publisher.SelectBestCandidates(publisher.SelectBestOptions{
+			CandidateDirs: dirs,
+			OutDir:        outDir,
+			Logger:        log,
+		})
+		if err != nil {
+			log.Error("select-best failed", "error", err)
+			os.Exit(1)
+		}
+		log.Info("select-best complete", "candidates", len(dirs), "selected", len(selected), "out_dir", outDir)
+		return
+	}
 
 	cfg, err := config.LoadPublisher(*cfgPath)
 	if err != nil {
@@ -73,13 +109,14 @@ func main() {
 	}
 
 	pub, err := publisher.New(publisher.Options{
-		DataDir:     cfg.DataDir,
-		Prefix:      cfg.Prefix,
-		Targets:     targets,
-		RequireCity: cfg.RequireCityOrDefault(),
-		GCGraceDays: cfg.GCGraceDaysOrDefault(),
-		Force:       *force || *dryRun,
-		Logger:      log,
+		DataDir:        cfg.DataDir,
+		Prefix:         cfg.Prefix,
+		Targets:        targets,
+		RequireCity:    cfg.RequireCityOrDefault(),
+		GCGraceDays:    cfg.GCGraceDaysOrDefault(),
+		Force:          *force || *dryRun,
+		AllowDowngrade: *allowDowngrade,
+		Logger:         log,
 	})
 	if err != nil {
 		log.Error("publisher init failed", "error", err)
@@ -111,6 +148,7 @@ func main() {
 		"skipped_objects", res.SkippedObjects,
 		"skipped_targets", res.SkippedTargets,
 		"deleted_objects", res.DeletedObjects,
+		"kept_remote_files", res.KeptRemoteFiles,
 		"dry_run", *dryRun,
 	)
 }

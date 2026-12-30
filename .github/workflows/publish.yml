@@ -52,6 +52,7 @@ jobs:
         if: ${{ inputs.rollback_revision == '' }}
         env:
           GEOIP_DIR: /tmp/geoip-data
+          GEOIP_PUBLISHER_BIN: /tmp/geoip-publisher
           MAXMIND_ACCOUNT_ID: ${{ secrets.MAXMIND_ACCOUNT_ID }}
           MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
           MAXMIND_EDITION_IDS: ${{ vars.MAXMIND_EDITION_IDS }}

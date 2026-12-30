@@ -31,15 +31,17 @@ type Target struct {
 }
 
 type Options struct {
-	DataDir     string
-	Prefix      string
-	Targets     []Target
-	RequireCity bool
-	GCGraceDays int
-	Force       bool
-	Validate    func(logicalName, path string) error // defaults to provider.ValidateFile
-	Now         func() time.Time                     // defaults to time.Now
-	Logger      *slog.Logger
+	DataDir        string
+	Prefix         string
+	Targets        []Target
+	RequireCity    bool
+	GCGraceDays    int
+	Force          bool
+	AllowDowngrade bool
+	Validate       func(logicalName, path string) error         // defaults to provider.ValidateFile
+	ReadMMDBMeta   func(path string) (string, int64, error)     // defaults to readMMDBMeta
+	Now            func() time.Time                             // defaults to time.Now
+	Logger         *slog.Logger
 }
 
 type Result struct {
@@ -48,14 +50,16 @@ type Result struct {
 	SkippedObjects  int
 	SkippedTargets  int
 	DeletedObjects  int
+	KeptRemoteFiles int
 }
 
 type Publisher struct {
-	opts     Options
-	prefix   string
-	validate func(logicalName, path string) error
-	now      func() time.Time
-	log      *slog.Logger
+	opts         Options
+	prefix       string
+	validate     func(logicalName, path string) error
+	readMMDBMeta func(path string) (string, int64, error)
+	now          func() time.Time
+	log          *slog.Logger
 }
 
 func New(opts Options) (*Publisher, error) {
@@ -69,6 +73,10 @@ func New(opts Options) (*Publisher, error) {
 	if validate == nil {
 		validate = provider.ValidateFile
 	}
+	metaFn := opts.ReadMMDBMeta
+	if metaFn == nil {
+		metaFn = readMMDBMeta
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -78,11 +86,12 @@ func New(opts Options) (*Publisher, error) {
 		log = slog.Default()
 	}
 	return &Publisher{
-		opts:     opts,
-		prefix:   geoindex.NormalizePrefix(opts.Prefix),
-		validate: validate,
-		now:      nowFn,
-		log:      log,
+		opts:         opts,
+		prefix:       geoindex.NormalizePrefix(opts.Prefix),
+		validate:     validate,
+		readMMDBMeta: metaFn,
+		now:          nowFn,
+		log:          log,
 	}, nil
 }
 
@@ -109,7 +118,7 @@ func (p *Publisher) Publish(ctx context.Context) (Result, error) {
 		edition := spec.Edition
 		epoch := int64(0)
 		if spec.Kind == "mmdb" {
-			metaEdition, metaEpoch, err := readMMDBMeta(srcPath)
+			metaEdition, metaEpoch, err := p.readMMDBMeta(srcPath)
 			if err != nil {
 				return Result{}, fmt.Errorf("read mmdb metadata %s: %w", spec.Name, err)
 			}
@@ -166,6 +175,64 @@ func (p *Publisher) Publish(ctx context.Context) (Result, error) {
 	}
 
 	now := p.now().UTC()
+
+	// Read current remote indexes once to guard against stale-mirror downgrades
+	// and missing optional artifacts on stateless runners (e.g. GitHub Actions).
+	type remoteEntry struct {
+		file   geoindex.File
+		target Target
+	}
+	remoteIndexes := make(map[string]geoindex.Index, len(p.opts.Targets))
+	bestRemote := make(map[string]remoteEntry)
+	for _, target := range p.opts.Targets {
+		if cur, ok := p.fetchIndex(ctx, target); ok {
+			remoteIndexes[target.Name] = cur
+			for _, rf := range cur.Files {
+				prev, exists := bestRemote[rf.Name]
+				if !exists || rf.BuildEpoch > prev.file.BuildEpoch {
+					bestRemote[rf.Name] = remoteEntry{file: rf, target: target}
+				}
+			}
+		}
+	}
+
+	localByName := make(map[string]geoindex.File, len(files))
+	for _, f := range files {
+		localByName[f.Name] = f
+	}
+	var merged []geoindex.File
+	carriedFrom := make(map[string]Target) // sha256 -> target already holding object
+	keptRemoteCount := 0
+	for _, spec := range geoindex.AllSpecs() {
+		lf, hasLocal := localByName[spec.Name]
+		re, hasRemote := bestRemote[spec.Name]
+		switch {
+		case hasLocal && hasRemote && !p.opts.AllowDowngrade && spec.Kind == "mmdb" && re.file.BuildEpoch > 0 && lf.BuildEpoch < re.file.BuildEpoch:
+			p.log.Warn("refusing to downgrade mmdb; keeping newer remote artifact",
+				"file", spec.Name,
+				"local_epoch", lf.BuildEpoch,
+				"remote_epoch", re.file.BuildEpoch,
+				"remote_target", re.target.Name,
+			)
+			merged = append(merged, re.file)
+			carriedFrom[re.file.SHA256] = re.target
+			keptRemoteCount++
+		case hasLocal:
+			merged = append(merged, lf)
+		case hasRemote:
+			p.log.Warn("local artifact missing; carrying forward remote artifact",
+				"file", spec.Name,
+				"remote_epoch", re.file.BuildEpoch,
+				"remote_target", re.target.Name,
+			)
+			merged = append(merged, re.file)
+			carriedFrom[re.file.SHA256] = re.target
+			keptRemoteCount++
+		}
+	}
+	files = merged
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+
 	contentHash := geoindex.ContentHash(files)
 	idx := geoindex.Index{
 		SchemaVersion: geoindex.SchemaVersion,
@@ -179,12 +246,12 @@ func (p *Publisher) Publish(ctx context.Context) (Result, error) {
 
 	// Determine which targets actually need an update (skip no-op publishes unless Force).
 	var pendingTargets []Target
-	res := Result{Index: idx}
+	res := Result{Index: idx, KeptRemoteFiles: keptRemoteCount}
 	for _, target := range p.opts.Targets {
 		if !p.opts.Force {
-			if curRev, curHash, ok := p.currentIndex(ctx, target); ok && curHash == contentHash {
-				p.log.Info("target already at current content; skipping", "target", target.Name, "revision", curRev)
-				res.Index.Revision = curRev
+			if cur, ok := remoteIndexes[target.Name]; ok && geoindex.ContentHash(cur.Files) == contentHash {
+				p.log.Info("target already at current content; skipping", "target", target.Name, "revision", cur.Revision)
+				res.Index.Revision = cur.Revision
 				res.SkippedTargets++
 				continue
 			}
@@ -192,7 +259,7 @@ func (p *Publisher) Publish(ctx context.Context) (Result, error) {
 		pendingTargets = append(pendingTargets, target)
 	}
 	if len(pendingTargets) == 0 {
-		p.log.Info("all targets up to date; nothing to publish", "revision", res.Index.Revision, "files", len(files))
+		p.log.Info("all targets up to date; nothing to publish", "revision", res.Index.Revision, "files", len(files), "kept_remote", keptRemoteCount)
 		return res, nil
 	}
 
@@ -202,15 +269,45 @@ func (p *Publisher) Publish(ctx context.Context) (Result, error) {
 	}
 	body = append(body, '\n')
 
+	carriedBytes := make(map[string][]byte)
 	for _, target := range pendingTargets {
 		for _, f := range files {
-			err := target.Store.PutFile(ctx, f.Object, compressedPaths[f.SHA256], "application/octet-stream", true)
-			if err != nil {
+			if localPath, ok := compressedPaths[f.SHA256]; ok {
+				err := target.Store.PutFile(ctx, f.Object, localPath, "application/octet-stream", true)
+				if err != nil {
+					if ossclient.IsAlreadyExists(err) {
+						res.SkippedObjects++
+						continue
+					}
+					return Result{}, fmt.Errorf("upload object %s to %s: %w", f.Object, target.Name, err)
+				}
+				res.UploadedObjects++
+				continue
+			}
+			// Carried-forward remote artifact: skip if this target already holds it,
+			// otherwise replicate bytes from the source target that holds it.
+			srcTarget, ok := carriedFrom[f.SHA256]
+			if !ok {
+				return Result{}, fmt.Errorf("missing artifact bytes for %s", f.Name)
+			}
+			if srcTarget.Name == target.Name {
+				res.SkippedObjects++
+				continue
+			}
+			raw, cached := carriedBytes[f.SHA256]
+			if !cached {
+				raw, err = srcTarget.Store.GetBytes(ctx, f.Object)
+				if err != nil {
+					return Result{}, fmt.Errorf("replicate carried object %s from %s: %w", f.Object, srcTarget.Name, err)
+				}
+				carriedBytes[f.SHA256] = raw
+			}
+			if err := target.Store.PutBytes(ctx, f.Object, raw, "application/octet-stream", true); err != nil {
 				if ossclient.IsAlreadyExists(err) {
 					res.SkippedObjects++
 					continue
 				}
-				return Result{}, fmt.Errorf("upload object %s to %s: %w", f.Object, target.Name, err)
+				return Result{}, fmt.Errorf("replicate object %s to %s: %w", f.Object, target.Name, err)
 			}
 			res.UploadedObjects++
 		}
@@ -297,22 +394,22 @@ func (p *Publisher) Rollback(ctx context.Context, revision string) (geoindex.Ind
 	return idx, nil
 }
 
-func (p *Publisher) currentIndex(ctx context.Context, target Target) (string, string, bool) {
+func (p *Publisher) fetchIndex(ctx context.Context, target Target) (geoindex.Index, bool) {
 	body, err := target.Store.GetBytes(ctx, geoindex.IndexKey(p.prefix))
 	if err != nil {
 		if !ossclient.IsNotFound(err) {
 			p.log.Warn("read existing index failed; will publish", "target", target.Name, "error", err)
 		}
-		return "", "", false
+		return geoindex.Index{}, false
 	}
 	var idx geoindex.Index
 	if err := json.Unmarshal(body, &idx); err != nil {
-		return "", "", false
+		return geoindex.Index{}, false
 	}
 	if idx.Revision == "" || len(idx.Files) == 0 {
-		return "", "", false
+		return geoindex.Index{}, false
 	}
-	return idx.Revision, geoindex.ContentHash(idx.Files), true
+	return idx, true
 }
 
 func (p *Publisher) pruneOld(ctx context.Context, target Target, current geoindex.Index, cutoff time.Time) int {
