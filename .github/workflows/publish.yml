@@ -1,0 +1,106 @@
+name: Publish GeoIP Databases
+
+# Security: NEVER trigger on pull_request so external PRs cannot access secrets.
+on:
+  schedule:
+    # Daily at 03:17 UTC. Pair with examples/cloudflare-cron/ to avoid GitHub's
+    # 60-day schedule auto-disable on public repositories with infrequent commits.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      rollback_revision:
+        description: "Optional history revision to roll back to (e.g. 20261230-58c64270)"
+        required: false
+        type: string
+      force:
+        description: "Force publish even if artifact digests are unchanged"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geoip-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build geoip-publisher
+        run: go build -trimpath -o /tmp/geoip-publisher ./cmd/geoip-publisher
+
+      - name: Install geoipupdate (when MaxMind credentials are configured)
+        if: ${{ inputs.rollback_revision == '' && secrets.MAXMIND_ACCOUNT_ID != '' && secrets.MAXMIND_LICENSE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          VER="7.1.0"
+          curl -fsSL "https://github.com/maxmind/geoipupdate/releases/download/v${VER}/geoipupdate_${VER}_linux_amd64.tar.gz" \
+            | tar -xz --strip-components=1 -C /tmp "geoipupdate_${VER}_linux_amd64/geoipupdate"
+          chmod +x /tmp/geoipupdate
+          sudo mv /tmp/geoipupdate /usr/local/bin/geoipupdate
+
+      - name: Update upstream databases
+        if: ${{ inputs.rollback_revision == '' }}
+        env:
+          GEOIP_DIR: /tmp/geoip-data
+          MAXMIND_ACCOUNT_ID: ${{ secrets.MAXMIND_ACCOUNT_ID }}
+          MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
+          MAXMIND_EDITION_IDS: ${{ vars.MAXMIND_EDITION_IDS }}
+          MMDB_MIRROR_BASE: ${{ vars.MMDB_MIRROR_BASE }}
+          MMDB_CITY_URL: ${{ vars.MMDB_CITY_URL }}
+          MMDB_COUNTRY_URL: ${{ vars.MMDB_COUNTRY_URL }}
+          MMDB_ASN_URL: ${{ vars.MMDB_ASN_URL }}
+          ENABLE_IP2REGION: ${{ vars.ENABLE_IP2REGION }}
+          IP2REGION_BASE: ${{ vars.IP2REGION_BASE }}
+        run: bash bin/update-sources.sh
+
+      - name: Publish or roll back OSS mirrors
+        env:
+          GEOIP_PUBLISHER_CONFIG_TOML: ${{ secrets.GEOIP_PUBLISHER_CONFIG_TOML }}
+          GEOIP_PUBLISHER_ENV: ${{ secrets.GEOIP_PUBLISHER_ENV }}
+          ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
+          FORCE_PUBLISH: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GEOIP_PUBLISHER_CONFIG_TOML" ]]; then
+            echo "error: secret GEOIP_PUBLISHER_CONFIG_TOML is required" >&2
+            exit 1
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          chmod 0700 "$WORK_DIR"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          CFG_FILE="${WORK_DIR}/publisher.toml"
+          printf '%s\n' "$GEOIP_PUBLISHER_CONFIG_TOML" > "$CFG_FILE"
+          chmod 0600 "$CFG_FILE"
+
+          if [[ -n "$GEOIP_PUBLISHER_ENV" ]]; then
+            ENV_FILE="${WORK_DIR}/publisher.env"
+            printf '%s\n' "$GEOIP_PUBLISHER_ENV" > "$ENV_FILE"
+            chmod 0600 "$ENV_FILE"
+            set -a
+            # shellcheck disable=SC1090
+            source "$ENV_FILE"
+            set +a
+          fi
+
+          /tmp/geoip-publisher --check-config --config "$CFG_FILE"
+
+          args=(--config "$CFG_FILE")
+          if [[ -n "$ROLLBACK_REVISION" ]]; then
+            args+=(--rollback "$ROLLBACK_REVISION")
+          elif [[ "$FORCE_PUBLISH" == "true" ]]; then
+            args+=(--force)
+          fi
+
+          /tmp/geoip-publisher "${args[@]}"

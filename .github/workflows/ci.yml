@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            client/go.mod
+      - name: Vet and test server/publisher
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
+      - name: Vet and test zero-dep Go client
+        working-directory: client
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Syntax check update-sources.sh
+        run: bash -n bin/update-sources.sh

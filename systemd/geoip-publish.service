@@ -1,0 +1,20 @@
+[Unit]
+Description=Update GeoIP authoritative sources and publish to OSS mirrors
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=GEOIP_CONF=/etc/geoip/GeoIP.conf
+Environment=GEOIP_DIR=/var/lib/geoip
+EnvironmentFile=/etc/geoip/publisher.env
+ExecStart=/opt/geoip/bin/update-sources.sh
+ExecStart=/opt/geoip/bin/geoip-publisher --config /etc/geoip/publisher.toml
+ExecStartPost=-/usr/bin/systemctl reload geoipd.service
+Nice=10
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/geoip
+ReadWritePaths=/var/lib/geoip

@@ -1,0 +1,12 @@
+name = "geoip-publish-cron"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+# Daily at 03:17 UTC
+crons = ["17 3 * * *"]
+
+[vars]
+GITHUB_REPO = "YOUR_USER/geoip"
+GITHUB_WORKFLOW = "publish.yml"
+GITHUB_REF = "master"

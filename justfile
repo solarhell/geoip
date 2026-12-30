@@ -1,0 +1,19 @@
+default:
+    @just --list
+
+proto:
+    cd proto && buf format -w && buf lint && buf generate
+
+test:
+    go test -race ./...
+    cd client && go test -race ./...
+
+build:
+    go build -o bin/geoipd ./cmd/geoipd
+    go build -o bin/geoip-publisher ./cmd/geoip-publisher
+
+check:
+    go vet ./...
+    go test -race ./...
+    go build ./...
+    cd client && go vet ./... && go test -race ./...

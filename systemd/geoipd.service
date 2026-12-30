@@ -1,0 +1,26 @@
+[Unit]
+Description=GeoIP base data service (ConnectRPC)
+After=network-online.target geoipd.socket
+Wants=network-online.target
+Requires=geoipd.socket
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=geoip
+ProtectSystem=strict
+NoNewPrivileges=true
+PrivateTmp=true
+StateDirectory=geoip
+StateDirectoryMode=0755
+ReadOnlyPaths=/etc/geoip
+EnvironmentFile=-/etc/geoip/oss.env
+ExecStart=/opt/geoip/bin/geoipd --config /etc/geoip/service.toml
+ExecReload=/bin/kill -HUP $MAINPID
+MemoryHigh=128M
+MemoryMax=192M
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

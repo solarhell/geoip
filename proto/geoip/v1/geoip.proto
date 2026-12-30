@@ -1,0 +1,48 @@
+// solarhell/geoip — GeoIP 基础数据服务协议（ConnectRPC v2）。
+// 权威链：MaxMind GeoLite2 City/Country/ASN + ip2region（CN 中文省市/ISP/时区补充）+ RFC 非公网分类。
+syntax = "proto3";
+
+package geoip.v1;
+
+option go_package = "github.com/solarhell/geoip/gen/geoip/v1;geoipv1";
+
+service GeoIPService {
+  // 查询单个 IP 的权威归属地与网络属性（非公网地址由 RFC 规则直接返回）。
+  rpc Lookup(LookupRequest) returns (LookupResponse);
+}
+
+message LookupRequest {
+  string ip = 1;
+  reserved 2, 3;
+  reserved "include_sources", "include_comparison";
+}
+
+message LookupResponse {
+  GeoRecord resolved = 1;
+  reserved 2 to 8;
+  reserved "sources", "conflicts", "residuals", "degraded", "field_sources", "confidence", "comparison_available";
+}
+
+message GeoRecord {
+  string ip = 1;
+  string country = 2; // ISO 3166-1 alpha-2（如 CN / US / HK）
+  string region = 3; // 一级行政区（CN 为中文省，海外为英文州/区）
+  string city = 4; // 城市名（CN 为中文，海外为英文）
+  string timezone = 5; // IANA 时区（如 Asia/Shanghai / America/Los_Angeles）
+  double latitude = 6;
+  double longitude = 7;
+  int64 accuracy_radius = 8; // km
+  int64 asn = 9;
+  string asn_org = 10;
+  string isp = 11; // CN 为中文运营商，海外为 asn_org
+  string source = 12; // maxmind_city / maxmind_country / ip2region / rfc_special
+  string db_edition = 13;
+  int64 db_epoch = 14;
+  bool is_anycast = 15;
+  string country_name = 16;
+  string region_name = 17;
+  string city_name_zh = 18;
+  string subdivision_code = 19; // ISO 3166-2（如 US-CA / CN-ZJ）
+  bool is_private = 20; // 非公网地址（RFC 1918 / ULA / 回环 / CGNAT / Link-Local / 多播 / 未指定）
+  string ip_scope = 21; // public / private / loopback / cgnat / link_local / multicast / unspecified
+}

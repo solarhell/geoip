@@ -1,0 +1,24 @@
+# /etc/geoip/publisher.toml
+# Runs either in GitHub Actions or on a self-hosted publisher host.
+data_dir = "/var/lib/geoip"
+require_city = true
+# Retention window (days) for unreferenced objects and rollback history snapshots.
+gc_grace_days = 7
+
+# One or more S3/OSS targets (LRS storage is sufficient; artifacts are rebuildable).
+# Inject credentials via environment variables or /etc/geoip/publisher.env (0600 root:root).
+[[oss_targets]]
+name = "primary"
+region = "cn-hangzhou"
+endpoint = "https://oss-cn-hangzhou.aliyuncs.com"
+bucket = "example-geoip"
+access_key_id_env = "GEOIP_OSS_PRIMARY_ACCESS_KEY_ID"
+access_key_secret_env = "GEOIP_OSS_PRIMARY_ACCESS_KEY_SECRET"
+
+[[oss_targets]]
+name = "mirror-hk"
+region = "cn-hongkong"
+endpoint = "https://oss-cn-hongkong.aliyuncs.com"
+bucket = "example-geoip-hk"
+access_key_id_env = "GEOIP_OSS_HK_ACCESS_KEY_ID"
+access_key_secret_env = "GEOIP_OSS_HK_ACCESS_KEY_SECRET"

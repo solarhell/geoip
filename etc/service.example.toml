@@ -1,0 +1,16 @@
+# /etc/geoip/service.toml
+# Local lookup socket (recommended: systemd socket activation over UDS).
+listen_addr = "unix:///run/geoip/geoipd.sock"
+# Loopback-only observability endpoint (/metrics, /healthz, /status); omit to disable TCP.
+metrics_addr = "127.0.0.1:9089"
+# Local cache directory for GeoLite2-City/Country/ASN.mmdb and ip2region_v4/v6.xdb.
+data_dir = "/var/lib/geoip"
+
+# Automatic OSS sync (read-only credentials in /etc/geoip/oss.env, chmod 0600 root:root).
+# Set enabled = false if this host serves locally updated files directly.
+[sync]
+enabled = true
+interval_seconds = 300
+region = "cn-hangzhou"
+endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com"
+bucket = "example-geoip"

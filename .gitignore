@@ -1,0 +1,5 @@
+GeoIP.conf
+*.mmdb
+manifests/
+*.tar.gz
+.env*

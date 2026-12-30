@@ -1,0 +1,5 @@
+# /etc/geoip/GeoIP.conf  (chmod 0600 root:root, never commit the real file)
+AccountID YOUR_MAXMIND_ACCOUNT_ID
+LicenseKey YOUR_MAXMIND_LICENSE_KEY
+EditionIDs GeoLite2-City GeoLite2-Country GeoLite2-ASN
+DatabaseDirectory /var/lib/geoip
