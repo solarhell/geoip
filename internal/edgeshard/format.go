@@ -22,8 +22,8 @@ const (
 	Magic                 = "GEOS"
 	FormatVersion         = 1
 	HeaderSize            = 16
-	DefaultIPv4PrefixBits = 10 // 1024 max buckets (~850 public non-empty)
-	DefaultIPv6PrefixBits = 20 // ~1200-2000 public non-empty buckets in 2000::/3
+	DefaultIPv4PrefixBits = 8  // ~220 public non-empty buckets (~180 KB avg gzipped)
+	DefaultIPv6PrefixBits = 16 // ~300-500 public non-empty buckets in 2000::/3
 	DefaultEdgePrefix     = "edge/v1"
 )
 

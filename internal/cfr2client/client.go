@@ -97,29 +97,47 @@ func (c *Client) PutBytes(ctx context.Context, key string, body []byte, contentT
 	if err := validateKey(key); err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.objectURL(key), bytes.NewReader(body))
-	if err != nil {
-		return err
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		if attempt > 0 {
+			delay := time.Duration(1<<uint(attempt-1)) * time.Second
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.objectURL(key), bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.ContentLength = int64(len(body))
+		req.Header.Set("Authorization", "Bearer "+c.apiToken)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if forbidOverwrite {
+			req.Header.Set("If-None-Match", "*")
+		}
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("cfr2client: put %s: %w", key, err)
+			continue
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return nil
+		}
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		lastErr = fmt.Errorf("cfr2client: put %s: status code: %d (%s)", key, resp.StatusCode, strings.TrimSpace(string(errBody)))
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			continue
+		}
+		return lastErr
 	}
-	req.ContentLength = int64(len(body))
-	req.Header.Set("Authorization", "Bearer "+c.apiToken)
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	if forbidOverwrite {
-		req.Header.Set("If-None-Match", "*")
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("cfr2client: put %s: %w", key, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil
-	}
-	errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return fmt.Errorf("cfr2client: put %s: status code: %d (%s)", key, resp.StatusCode, strings.TrimSpace(string(errBody)))
+	return lastErr
 }
 
 func (c *Client) PutFile(ctx context.Context, key, filePath, contentType string, forbidOverwrite bool) error {

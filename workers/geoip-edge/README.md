@@ -11,8 +11,8 @@ Built for browser extensions (such as `solarhell/HTTP-Status` v2.0), CLI tools (
 ```text
 GitHub Actions (.github/workflows/publish.yml, twice daily)
   ├── Fetches freshest MaxMind GeoLite2 + ip2region databases
-  ├── Compiles merged IPv4 (/10) & IPv6 (/20) GEOS v1 gzip binary shards (Go)
-  └── Incrementally uploads only changed shards + atomic edge/v1/manifest.json to R2
+  ├── Compiles merged IPv4 (/8) & IPv6 (/16) GEOS v1 gzip binary shards (Go)
+  └── Incrementally uploads only changed shards (~344 total / ~54 MB) + atomic edge/v1/manifest.json (~33 KB) to R2
                                         │
                                         ▼ (in-process R2 binding — zero VPS / zero Tunnel)
                       [Cloudflare Worker: geoip-edge]
@@ -49,7 +49,7 @@ GitHub Actions (.github/workflows/publish.yml, twice daily)
      - Official MaxMind: Secrets `MAXMIND_ACCOUNT_ID` + `MAXMIND_LICENSE_KEY`, **or**
      - Open mirror: Repository Variable `MMDB_MIRROR_BASE` (see root [`README.md`](../../README.md))
 2. Go to **Actions -> Publish GeoIP Databases -> Run workflow**.
-   - `geoip-publisher --publish-edge-r2` compiles all IPv4/IPv6 shards (~63 MB total across ~2,700 shards) and uploads them incrementally to `edge/v1/` in your R2 bucket.
+   - `geoip-publisher --publish-edge-r2` compiles all IPv4/IPv6 shards (~344 shards, ~54 MB total, ~33 KB manifest) and uploads them incrementally to `edge/v1/` in your R2 bucket.
 
 ### Step 3: Deploy the Worker
 Deploy locally:

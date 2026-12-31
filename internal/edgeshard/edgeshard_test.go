@@ -174,12 +174,21 @@ func TestCompileAndRoundTripV4AndV6ShardsWithMergeParity(t *testing.T) {
 		t.Fatalf("CompileStreams failed: %v", err)
 	}
 
-	// Verify private 10.0.0.0/8 and 2001:db8::/32 were excluded.
+	// Verify private 10.0.0.0/8 was excluded and 2001:db8::/32 was clipped out of the 2001::/16 shard.
 	if _, exists := compiled.manifest.V4Shards[V4BucketKey(mustV4("10.0.0.1"), DefaultIPv4PrefixBits)]; exists {
 		t.Fatal("10.0.0.0/8 private block should not be emitted into edge shards")
 	}
-	if _, exists := compiled.manifest.V6Shards[V6BucketKey(mustV6("2001:db8::1").hi, DefaultIPv6PrefixBits)]; exists {
-		t.Fatal("2001:db8::/32 documentation block should not be emitted into edge shards")
+	if docKey := compiled.manifest.V6Shards[V6BucketKey(mustV6("2001:db8::1").hi, DefaultIPv6PrefixBits)]; docKey != "" {
+		_, _, docRanges, _, err := DecodeShard(compiled.blobs[docKey])
+		if err != nil {
+			t.Fatalf("decode 2001 shard: %v", err)
+		}
+		target := mustV6("2001:db8::1")
+		for _, rg := range docRanges {
+			if rg.Start.cmp(target) <= 0 && target.cmp(rg.End) <= 0 {
+				t.Fatalf("2001:db8::/32 documentation block should not appear in shard ranges: %+v", rg)
+			}
+		}
 	}
 
 	// Decode 8.8.8.8 shard and check authoritative merge fields.

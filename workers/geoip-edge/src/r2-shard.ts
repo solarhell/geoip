@@ -316,8 +316,8 @@ export class R2ShardReader {
 
       const shardKey =
         parsed.version === 4
-          ? manifest.v4_shards[computeV4BucketKey(parsed.ipv4Int!, manifest.ipv4_prefix_bits || 10)]
-          : manifest.v6_shards[computeV6BucketKey(parsed.ipv6Words!, manifest.ipv6_prefix_bits || 20)];
+          ? manifest.v4_shards[computeV4BucketKey(parsed.ipv4Int!, manifest.ipv4_prefix_bits || 8)]
+          : manifest.v6_shards[computeV6BucketKey(parsed.ipv6Words!, manifest.ipv6_prefix_bits || 16)];
 
       if (!shardKey) {
         return { status: "not_found" };
