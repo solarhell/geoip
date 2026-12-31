@@ -2,6 +2,7 @@ import { readCachedRecord, writeCachedRecord } from "./cache.js";
 import { evaluateDbFreshness, isStaleDbRejectMode, resolveCacheTtlSeconds } from "./compliance.js";
 import { MAXMIND_ATTRIBUTION } from "./constants.js";
 import { buildRfcSpecialRecord } from "./ip.js";
+import { R2ShardReader } from "./r2-shard.js";
 import type {
   BatchItemResult,
   BatchLookupResponse,
@@ -10,7 +11,7 @@ import type {
   LookupOutcome,
   ParsedIp,
 } from "./types.js";
-import { buildCloudflareCfFallback, fetchGeoipUpstream } from "./upstream.js";
+import { buildCloudflareCfFallback, fetchGeoipUpstream, getConfiguredOrigins } from "./upstream.js";
 
 export interface LookupDeps {
   env: Env;
@@ -26,6 +27,41 @@ export interface SingleLookupOptions {
   cf?: IncomingRequestCfProperties;
 }
 
+type BackendOutcome =
+  | { ok: true; record: GeoRecord }
+  | { ok: false; code: "not_found" | "upstream_unavailable"; message: string };
+
+async function resolveFromBackends(
+  parsed: ParsedIp,
+  purpose: GeoIPPurpose,
+  r2Reader: R2ShardReader,
+  deps: LookupDeps,
+): Promise<BackendOutcome> {
+  // 1. Primary pure-Cloudflare data source: R2 GEOS v1 edge shards (zero VPS, zero Tunnel).
+  const r2Result = await r2Reader.lookup(parsed);
+  if (r2Result.status === "found") {
+    return { ok: true, record: r2Result.record };
+  }
+  if (r2Result.status === "not_found") {
+    return { ok: false, code: "not_found", message: `No geo record found for ${parsed.canonical}` };
+  }
+
+  // 2. Optional enterprise fallback: live geoipd ConnectRPC origins if configured.
+  if (getConfiguredOrigins(deps.env).length > 0) {
+    const upstream = await fetchGeoipUpstream(parsed, purpose, deps.env, deps.fetchFn);
+    if (upstream.ok) {
+      return { ok: true, record: upstream.record };
+    }
+    return { ok: false, code: upstream.code, message: upstream.message };
+  }
+
+  return {
+    ok: false,
+    code: "upstream_unavailable",
+    message: r2Result.reason || "GeoIP R2 edge shards unavailable and no fallback origins configured",
+  };
+}
+
 export async function lookupSingleIp(
   parsed: ParsedIp,
   options: SingleLookupOptions,
@@ -33,7 +69,7 @@ export async function lookupSingleIp(
 ): Promise<LookupOutcome> {
   const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
 
-  // 1. Local 0ms interception for all non-public / RFC-special IPs (never touches cache or origin).
+  // 1. Local 0ms interception for all non-public / RFC-special IPs (never touches cache or R2/origin).
   if (parsed.isPrivate) {
     return {
       ok: true,
@@ -54,10 +90,11 @@ export async function lookupSingleIp(
     };
   }
 
-  // 3. Query HA geoipd ConnectRPC upstreams.
-  const upstream = await fetchGeoipUpstream(parsed, options.purpose, deps.env, deps.fetchFn);
-  if (!upstream.ok) {
-    if (upstream.code === "upstream_unavailable" && options.allowCfFallback) {
+  // 3. Resolve from R2 edge shards (primary) or optional geoipd origins.
+  const r2Reader = new R2ShardReader(deps.env, deps.cache, deps.ctx);
+  const backend = await resolveFromBackends(parsed, options.purpose, r2Reader, deps);
+  if (!backend.ok) {
+    if (backend.code === "upstream_unavailable" && options.allowCfFallback) {
       return {
         ok: true,
         record: buildCloudflareCfFallback(parsed, options.cf),
@@ -67,16 +104,16 @@ export async function lookupSingleIp(
     }
     return {
       ok: false,
-      code: upstream.code,
-      status: upstream.code === "not_found" ? 404 : 503,
-      message: upstream.message,
+      code: backend.code,
+      status: backend.code === "not_found" ? 404 : 503,
+      message: backend.message,
     };
   }
 
   // 4. MaxMind GeoLite2 30-day refresh guard (warn & skip cache, or reject if configured).
-  const freshness = evaluateDbFreshness(upstream.record.db_epoch, nowSec);
+  const freshness = evaluateDbFreshness(backend.record.db_epoch, nowSec);
   const record: GeoRecord = {
-    ...upstream.record,
+    ...backend.record,
     ip: parsed.canonical,
     db_stale: freshness.stale,
     attribution: MAXMIND_ATTRIBUTION,
@@ -116,7 +153,8 @@ export async function lookupSingleIp(
 /**
  * Deduplicates canonical IPs, intercepts non-public IPs locally in 0ms, checks edge
  * cache per unique cache key (coalescing same IPv6 /64 prefix), fans out cache misses
- * concurrently via Promise.all over HTTP/2, and restores each requested IP's canonical form.
+ * concurrently via Promise.all (reusing memoized R2 shards within the request), and
+ * restores each requested IP's canonical form.
  */
 export async function lookupBatchIps(
   parsedList: readonly ParsedIp[],
@@ -127,7 +165,6 @@ export async function lookupBatchIps(
   const ttl = resolveCacheTtlSeconds(deps.env.CACHE_TTL_SECONDS);
   const rejectStale = isStaleDbRejectMode(deps.env.STALE_DB_MODE);
 
-  // Deduplicate by canonical IP while preserving first-seen order.
   const uniqueIps: ParsedIp[] = [];
   const seenCanonical = new Set<string>();
   for (const item of parsedList) {
@@ -137,7 +174,6 @@ export async function lookupBatchIps(
     }
   }
 
-  // Coalesce public IPs sharing the same cacheKey (e.g. multiple IPv6 addresses in one /64).
   const representativeByCacheKey = new Map<string, ParsedIp>();
   for (const item of uniqueIps) {
     if (!item.isPrivate && !representativeByCacheKey.has(item.cacheKey)) {
@@ -160,13 +196,15 @@ export async function lookupBatchIps(
     }),
   );
 
-  // Fan out cache misses concurrently to geoipd Lookup over HTTP/2.
-  const upstreamByCacheKey = new Map<string, LookupOutcome>();
+  // Share one R2ShardReader across all concurrent misses so manifest & identical shards load once.
+  const r2Reader = new R2ShardReader(deps.env, deps.cache, deps.ctx);
+  const backendByCacheKey = new Map<string, LookupOutcome>();
+
   await Promise.all(
     cacheMisses.map(async (rep) => {
-      const res = await fetchGeoipUpstream(rep, purpose, deps.env, deps.fetchFn);
+      const res = await resolveFromBackends(rep, purpose, r2Reader, deps);
       if (!res.ok) {
-        upstreamByCacheKey.set(rep.cacheKey, {
+        backendByCacheKey.set(rep.cacheKey, {
           ok: false,
           code: res.code,
           status: res.code === "not_found" ? 404 : 503,
@@ -192,7 +230,7 @@ export async function lookupBatchIps(
           }),
         );
         if (rejectStale) {
-          upstreamByCacheKey.set(rep.cacheKey, {
+          backendByCacheKey.set(rep.cacheKey, {
             ok: false,
             code: "db_stale",
             status: 503,
@@ -204,7 +242,7 @@ export async function lookupBatchIps(
         deps.ctx.waitUntil(writeCachedRecord(deps.cache, rep, record, ttl));
       }
 
-      upstreamByCacheKey.set(rep.cacheKey, {
+      backendByCacheKey.set(rep.cacheKey, {
         ok: true,
         record,
         cacheStatus: "MISS",
@@ -245,7 +283,7 @@ export async function lookupBatchIps(
       };
     }
 
-    const fetched = upstreamByCacheKey.get(item.cacheKey);
+    const fetched = backendByCacheKey.get(item.cacheKey);
     if (fetched && fetched.ok) {
       resolved++;
       return {
@@ -266,7 +304,7 @@ export async function lookupBatchIps(
       status: code,
       error: {
         code,
-        message: fetched && !fetched.ok ? fetched.message : "Upstream geoipd service unavailable",
+        message: fetched && !fetched.ok ? fetched.message : "GeoIP backend unavailable",
       },
     };
   });

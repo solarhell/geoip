@@ -1,5 +1,9 @@
-# Copy to .dev.vars for local `wrangler dev` (never commit .dev.vars)
-GEOIP_ORIGIN_PRIMARY=https://geoip-origin-1.internal.example.com
-GEOIP_ORIGIN_SECONDARY=https://geoip-origin-2.internal.example.com
-CF_ACCESS_CLIENT_ID=your-service-token-client-id.access
-CF_ACCESS_CLIENT_SECRET=your-service-token-client-secret
+# Optional local overrides for `wrangler dev` (never commit .dev.vars).
+# Pure-Cloudflare R2 mode needs ZERO secrets here — just bind GEOIP_R2 in wrangler.jsonc.
+
+# Optional: only needed if you also configure live geoipd ConnectRPC origins:
+# GEOIP_ORIGIN_PRIMARY=https://geoip-origin-1.internal.example.com
+# GEOIP_ORIGIN_SECONDARY=https://geoip-origin-2.internal.example.com
+# GEOIP_ORIGIN_TOKEN=your-optional-bearer-token
+# CF_ACCESS_CLIENT_ID=your-optional-access-client-id.access
+# CF_ACCESS_CLIENT_SECRET=your-optional-access-client-secret

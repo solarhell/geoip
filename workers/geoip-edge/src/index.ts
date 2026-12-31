@@ -90,11 +90,23 @@ export function createWorkerHandler(overrides?: RuntimeOverrides): ExportedHandl
               Allow: "GET, HEAD, OPTIONS",
             });
           }
+          const hasR2 = Boolean(env.GEOIP_R2);
+          const originsCount = getConfiguredOrigins(env).length;
+          const backend =
+            hasR2 && originsCount > 0
+              ? "r2+origin"
+              : hasR2
+                ? "r2"
+                : originsCount > 0
+                  ? "origin"
+                  : "cf_fallback";
           return jsonResponse(
             {
               status: "ok",
               service: "geoip-edge",
-              origins_configured: getConfiguredOrigins(env).length,
+              backend,
+              r2_bound: hasR2,
+              origins_configured: originsCount,
               attribution: MAXMIND_ATTRIBUTION,
             },
             200,

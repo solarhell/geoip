@@ -323,6 +323,7 @@ function classifyIpv6(hextets: readonly number[]): {
 function buildParsedIpv4(octets: [number, number, number, number]): ParsedIp {
   const canonical = `${octets[0]}.${octets[1]}.${octets[2]}.${octets[3]}`;
   const { isPrivate, scope } = classifyIpv4(octets);
+  const ipv4Int = (((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0);
   return {
     version: 4,
     canonical,
@@ -330,6 +331,7 @@ function buildParsedIpv4(octets: [number, number, number, number]): ParsedIp {
     scope,
     cacheKey: canonical,
     rateLimitKey: canonical,
+    ipv4Int,
   };
 }
 
@@ -346,6 +348,12 @@ function buildParsedIpv6(hextets: readonly number[]): ParsedIp {
     0,
     0,
   ])}/64`;
+  const ipv6Words: [number, number, number, number] = [
+    (((hextets[0]! << 16) | hextets[1]!) >>> 0),
+    (((hextets[2]! << 16) | hextets[3]!) >>> 0),
+    (((hextets[4]! << 16) | hextets[5]!) >>> 0),
+    (((hextets[6]! << 16) | hextets[7]!) >>> 0),
+  ];
   return {
     version: 6,
     canonical,
@@ -354,6 +362,7 @@ function buildParsedIpv6(hextets: readonly number[]): ParsedIp {
     cacheKey: prefix64,
     rateLimitKey: prefix64,
     prefix64,
+    ipv6Words,
   };
 }
 

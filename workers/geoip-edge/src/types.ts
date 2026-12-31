@@ -29,6 +29,10 @@ export interface ParsedIp {
   rateLimitKey: string;
   /** Normalized /64 CIDR prefix for IPv6 addresses. */
   prefix64?: string;
+  /** Unsigned 32-bit integer value for IPv4 addresses. */
+  ipv4Int?: number;
+  /** Four unsigned 32-bit big-endian words for IPv6 addresses. */
+  ipv6Words?: readonly [number, number, number, number];
 }
 
 export interface GeoRecord {

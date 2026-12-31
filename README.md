@@ -142,15 +142,16 @@ systemctl enable --now geoipd.socket geoipd.service
 systemctl reload geoipd.service  # SIGHUP hot-reload
 ```
 
-## Edge Lookup Worker (`workers/geoip-edge/`)
+## Edge Lookup Worker (`workers/geoip-edge/`) — Pure Cloudflare (Zero VPS)
 
-A Cloudflare Worker edge cache gateway sits in front of `geoipd` (via Cloudflare Tunnel + Cloudflare Access Service Token with primary/secondary HA failover) to serve:
+For open-source self-hosting with **zero servers and zero Cloudflare Tunnel**, `geoip-publisher --publish-edge-r2` compiles authoritative MaxMind GeoLite2 + `ip2region` databases into compact, content-addressed **GEOS v1** binary shards in Cloudflare R2 (`edge/v1/manifest.json` + `edge/v1/shards/*.bin.gz`), served directly by [`workers/geoip-edge/`](workers/geoip-edge/):
 
-- **Web UI & Content Negotiation**: `GET /` (visitor's own IP, `Cache-Control: private, no-store`), `GET /?ip=8.8.8.8` deep-links, HTML / JSON / `curl` plain-text output.
-- **CORS-enabled REST API**: `GET /api/v1/ip`, `GET /api/v1/ip/:ip`, and `POST /api/v1/batch` (max 4 KB / 20 IPs with deduplication, local 0 ms RFC-special classification, IPv6 `/64` cache coalescing, and concurrent HTTP/2 fan-out).
+- **Web Playground UI & Content Negotiation**: `GET /` (visitor's own IP, `Cache-Control: private, no-store`), `GET /?ip=8.8.8.8` deep-links, quick-try sample chips, HTML / JSON / `curl` plain-text output, and copyable API/MCP snippets.
+- **CORS-enabled REST API**: `GET /api/v1/ip`, `GET /api/v1/ip/:ip`, and `POST /api/v1/batch` (max 4 KB / 20 IPs with deduplication, local 0 ms RFC-special classification, IPv6 `/64` cache coalescing, and memoized R2 shard reads).
 - **Agent & MCP Support**: stateless Streamable HTTP `POST /mcp` (`initialize` / `ping` / `tools/list` / `tools/call` exposing `lookup_ip` and `batch_lookup_ips`) and `GET /llms.txt`.
+- **Optional `geoipd` Fallback**: supports optional `GEOIP_ORIGIN_PRIMARY` / `GEOIP_ORIGIN_SECONDARY` origins (Bearer token or Cloudflare Access) if you also run `geoipd` sidecars.
 
-See [`workers/geoip-edge/README.md`](workers/geoip-edge/README.md) for deployment, Cloudflare Tunnel/Access setup, Rate Limiting bindings, and `HTTP-Status` v2.0 extension integration details.
+See [`workers/geoip-edge/README.md`](workers/geoip-edge/README.md) for the 5-minute pure-Cloudflare setup (R2 bucket + GitHub Actions Secrets + `wrangler deploy`) and `HTTP-Status` v2.0 extension integration details.
 
 ## Development
 

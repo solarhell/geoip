@@ -6,17 +6,18 @@ import { buildRfcSpecialRecord, parseIpLiteral } from "../src/ip.js";
 describe("parseIpLiteral — strict IPv4/IPv6 validation & zero-SSRF", () => {
   it("parses and canonicalizes valid public IPv4 and IPv6 addresses", () => {
     const v4 = parseIpLiteral("8.8.8.8");
-    expect(v4).toEqual({
+    expect(v4).toMatchObject({
       version: 4,
       canonical: "8.8.8.8",
       isPrivate: false,
       scope: "public",
       cacheKey: "8.8.8.8",
       rateLimitKey: "8.8.8.8",
+      ipv4Int: 0x08080808,
     });
 
     const v6 = parseIpLiteral("2001:4860:4860:0000:0000:0000:0000:8888");
-    expect(v6).toEqual({
+    expect(v6).toMatchObject({
       version: 6,
       canonical: "2001:4860:4860::8888",
       isPrivate: false,
@@ -24,6 +25,7 @@ describe("parseIpLiteral — strict IPv4/IPv6 validation & zero-SSRF", () => {
       cacheKey: "2001:4860:4860::/64",
       rateLimitKey: "2001:4860:4860::/64",
       prefix64: "2001:4860:4860::/64",
+      ipv6Words: [0x20014860, 0x48600000, 0x00000000, 0x00008888],
     });
 
     // RFC 5952: do not compress a single 16-bit zero group

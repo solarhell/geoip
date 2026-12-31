@@ -328,7 +328,62 @@ export function renderHtmlPage(opts: HtmlPageOptions): string {
     .search-form {
       display: flex;
       gap: 8px;
+      margin-bottom: 10px;
+    }
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
       margin-bottom: 18px;
+      font-size: 0.82rem;
+    }
+    .quick-chips span { color: var(--muted); margin-right: 2px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+    .snippet-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .snippet-box {
+      background: var(--code-bg);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .snippet-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .snippet-box pre {
+      margin: 0;
+      padding: 0;
+      background: none;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .btn-mini {
+      padding: 2px 8px;
+      font-size: 0.74rem;
+      border-radius: 6px;
     }
     .search-form input {
       flex: 1;
@@ -484,7 +539,51 @@ export function renderHtmlPage(opts: HtmlPageOptions): string {
       <button type="submit" class="btn">Lookup</button>
     </form>
 
+    <div class="quick-chips" aria-label="Sample IP lookups">
+      <span>Try:</span>
+      <a class="chip" href="/">My IP</a>
+      <a class="chip" href="/?ip=8.8.8.8">8.8.8.8</a>
+      <a class="chip" href="/?ip=1.1.1.1">1.1.1.1</a>
+      <a class="chip" href="/?ip=114.114.114.114">114.114.114.114</a>
+      <a class="chip" href="/?ip=2001%3A4860%3A4860%3A%3A8888">2001:4860:4860::8888</a>
+      <a class="chip" href="/?ip=10.0.0.1">10.0.0.1 (RFC)</a>
+    </div>
+
     ${bodySection}
+
+    <section class="card">
+      <h3>Quick API &amp; Agent Usage</h3>
+      <div class="snippet-grid">
+        <div class="snippet-box">
+          <div class="snippet-head">
+            <span>cURL / Plain Text</span>
+            <button type="button" class="btn btn-secondary btn-mini copy-snippet">Copy</button>
+          </div>
+          <pre><code>curl -sS ${escapeHtml(opts.origin)}/?ip=${escapeHtml(opts.record?.ip || "8.8.8.8")}</code></pre>
+        </div>
+        <div class="snippet-box">
+          <div class="snippet-head">
+            <span>REST API (Single)</span>
+            <button type="button" class="btn btn-secondary btn-mini copy-snippet">Copy</button>
+          </div>
+          <pre><code>curl -sS ${escapeHtml(opts.origin)}/api/v1/ip/${escapeHtml(opts.record?.ip || "8.8.8.8")}</code></pre>
+        </div>
+        <div class="snippet-box">
+          <div class="snippet-head">
+            <span>REST API (Batch ≤20)</span>
+            <button type="button" class="btn btn-secondary btn-mini copy-snippet">Copy</button>
+          </div>
+          <pre><code>curl -sS -X POST ${escapeHtml(opts.origin)}/api/v1/batch -H 'Content-Type: application/json' -d '{"ips":["8.8.8.8","1.1.1.1","10.0.0.1"]}'</code></pre>
+        </div>
+        <div class="snippet-box">
+          <div class="snippet-head">
+            <span>Stateless MCP (JSON-RPC)</span>
+            <button type="button" class="btn btn-secondary btn-mini copy-snippet">Copy</button>
+          </div>
+          <pre><code>curl -sS -X POST ${escapeHtml(opts.origin)}/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
+        </div>
+      </div>
+    </section>
 
     <footer>
       <p>${escapeHtml(MAXMIND_ATTRIBUTION)} (<a href="https://www.maxmind.com" rel="noopener noreferrer">maxmind.com</a>)</p>
@@ -514,6 +613,16 @@ export function renderHtmlPage(opts: HtmlPageOptions): string {
           } catch {}
         });
       }
+      document.querySelectorAll(".copy-snippet").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const code = btn.closest(".snippet-box")?.querySelector("code")?.textContent || "";
+          try {
+            await navigator.clipboard.writeText(code);
+            btn.textContent = "Copied!";
+            setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+          } catch {}
+        });
+      });
     })();
   </script>
 </body>

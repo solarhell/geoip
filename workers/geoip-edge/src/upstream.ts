@@ -193,11 +193,16 @@ export async function fetchGeoipUpstream(
     "X-GeoIP-Purpose": purpose,
   });
 
-  const accessId = env.CF_ACCESS_CLIENT_ID?.trim();
-  const accessSecret = env.CF_ACCESS_CLIENT_SECRET?.trim();
+  const optionalSecrets = env as unknown as Record<string, string | undefined>;
+  const accessId = optionalSecrets.CF_ACCESS_CLIENT_ID?.trim();
+  const accessSecret = optionalSecrets.CF_ACCESS_CLIENT_SECRET?.trim();
   if (accessId && accessSecret) {
     headers.set("CF-Access-Client-Id", accessId);
     headers.set("CF-Access-Client-Secret", accessSecret);
+  }
+  const bearerToken = optionalSecrets.GEOIP_ORIGIN_TOKEN?.trim();
+  if (bearerToken) {
+    headers.set("Authorization", `Bearer ${bearerToken}`);
   }
 
   const body = JSON.stringify({ ip: parsed.canonical });

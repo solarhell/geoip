@@ -237,14 +237,20 @@ func (c *Client) DeleteObject(ctx context.Context, key string) error {
 	return nil
 }
 
-// IsAlreadyExists reports whether an OSS PutObject error is a 409/FileAlreadyExists
-// for immutable content-addressed objects.
+// IsAlreadyExists reports whether an OSS/S3/R2 PutObject error indicates that an
+// immutable content-addressed object already exists (409 or 412 PreconditionFailed).
 func IsAlreadyExists(err error) bool {
 	if err == nil {
 		return false
 	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "filealreadyexists") || strings.Contains(s, "already exists") || strings.Contains(s, "statuscode=409") || strings.Contains(s, "status code: 409")
+	return strings.Contains(s, "filealreadyexists") ||
+		strings.Contains(s, "already exists") ||
+		strings.Contains(s, "preconditionfailed") ||
+		strings.Contains(s, "statuscode=409") ||
+		strings.Contains(s, "status code: 409") ||
+		strings.Contains(s, "statuscode=412") ||
+		strings.Contains(s, "status code: 412")
 }
 
 // IsNotFound reports whether an OSS GetObject error indicates the key does not exist.

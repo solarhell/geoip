@@ -47,6 +47,7 @@ type PublisherConfig struct {
 
 type OSSTargetConfig struct {
 	Name               string `toml:"name"`
+	Type               string `toml:"type"` // "oss" (default) | "s3" | "r2"
 	Region             string `toml:"region"`
 	Endpoint           string `toml:"endpoint"`
 	Bucket             string `toml:"bucket"`
@@ -54,6 +55,7 @@ type OSSTargetConfig struct {
 	AccessKeySecretEnv string `toml:"access_key_secret_env"`
 	UsePathStyle       bool   `toml:"use_path_style"`
 	DisableSSL         bool   `toml:"disable_ssl"`
+	EdgeShards         bool   `toml:"edge_shards"`
 }
 
 func DefaultService() ServiceConfig {
@@ -139,6 +141,15 @@ func LoadPublisher(path string) (PublisherConfig, error) {
 		t := &cfg.Targets[i]
 		if strings.TrimSpace(t.Name) == "" {
 			t.Name = fmt.Sprintf("target-%d", i+1)
+		}
+		t.Type = strings.ToLower(strings.TrimSpace(t.Type))
+		if t.Type == "" {
+			t.Type = "oss"
+		}
+		switch t.Type {
+		case "oss", "s3", "r2":
+		default:
+			return PublisherConfig{}, fmt.Errorf("oss_targets[%d] (%s): unsupported type %q (must be oss, s3, or r2)", i, t.Name, t.Type)
 		}
 		if strings.TrimSpace(t.Endpoint) == "" || strings.TrimSpace(t.Bucket) == "" {
 			return PublisherConfig{}, fmt.Errorf("oss_targets[%d] (%s): endpoint and bucket are required", i, t.Name)

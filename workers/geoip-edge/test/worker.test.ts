@@ -40,10 +40,12 @@ function makeRateLimiter(limit: number) {
   return { limiter, counts };
 }
 
-function makeEnv(overrides?: Partial<Env>): Env {
+function makeEnv(overrides?: Partial<Env> & Record<string, unknown>): Env {
   const single = makeRateLimiter(100);
   const batch = makeRateLimiter(100);
   return {
+    GEOIP_R2: undefined as unknown as R2Bucket,
+    EDGE_MANIFEST_PREFIX: "edge/v1",
     GEOIP_ORIGIN_PRIMARY: "https://origin-primary.internal.test",
     GEOIP_ORIGIN_SECONDARY: "https://origin-secondary.internal.test",
     GEOIP_CALLER: "geoip-worker",
@@ -56,7 +58,7 @@ function makeEnv(overrides?: Partial<Env>): Env {
     RATE_LIMITER_SINGLE: single.limiter,
     RATE_LIMITER_BATCH: batch.limiter,
     ...overrides,
-  };
+  } as Env;
 }
 
 function makeWireSuccess(ip: string, overrides?: Record<string, unknown>) {

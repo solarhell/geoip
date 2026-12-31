@@ -10,7 +10,7 @@ export function renderLlmsTxt(origin: string): string {
   const base = origin.replace(/\/+$/, "");
   return `# GeoIP Edge Service (solarhell/geoip)
 
-> Fast, IP-literal-only GeoIP lookup service powered by Cloudflare Workers edge caching and authoritative geoipd origins (MaxMind GeoLite2 + ip2region + RFC special classification).
+> Fast, zero-server, IP-literal-only GeoIP lookup service running on Cloudflare Workers + R2 pre-merged GEOS v1 edge shards (MaxMind GeoLite2 + ip2region + RFC special classification, with optional geoipd ConnectRPC origin fallback).
 
 ## Endpoints
 
