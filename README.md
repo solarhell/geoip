@@ -144,7 +144,9 @@ systemctl reload geoipd.service  # SIGHUP hot-reload
 
 ## Edge Lookup Worker (`workers/geoip-edge/`) — Pure Cloudflare (Zero VPS)
 
-For open-source self-hosting with **zero servers and zero Cloudflare Tunnel**, `geoip-publisher --publish-edge-r2` compiles authoritative MaxMind GeoLite2 + `ip2region` databases into compact, content-addressed **GEOS v1** binary shards in Cloudflare R2 (`edge/v1/manifest.json` + `edge/v1/shards/*.bin.gz`), served directly by [`workers/geoip-edge/`](workers/geoip-edge/):
+Live demo & public API: **https://geoip.solarhell.com**
+
+For open-source self-hosting with **zero servers and zero Cloudflare Tunnel**, `geoip-publisher --publish-edge-r2` compiles authoritative MaxMind GeoLite2 + `ip2region` databases into compact, content-addressed **GEOS v1** binary shards in Cloudflare R2 (`edge/v1/manifest.json` + `edge/v1/shards/*.bin.gz`, ~63 MB total), served directly by [`workers/geoip-edge/`](workers/geoip-edge/):
 
 - **Web Playground UI & Content Negotiation**: `GET /` (visitor's own IP, `Cache-Control: private, no-store`), `GET /?ip=8.8.8.8` deep-links, quick-try sample chips, HTML / JSON / `curl` plain-text output, and copyable API/MCP snippets.
 - **CORS-enabled REST API**: `GET /api/v1/ip`, `GET /api/v1/ip/:ip`, and `POST /api/v1/batch` (max 4 KB / 20 IPs with deduplication, local 0 ms RFC-special classification, IPv6 `/64` cache coalescing, and memoized R2 shard reads).

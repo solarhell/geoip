@@ -80,9 +80,11 @@ jobs:
         env:
           GEOIP_PUBLISHER_CONFIG_TOML: ${{ secrets.GEOIP_PUBLISHER_CONFIG_TOML }}
           GEOIP_PUBLISHER_ENV: ${{ secrets.GEOIP_PUBLISHER_ENV }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'geoip-edge-data' }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_EDGE_PREFIX: ${{ vars.R2_EDGE_PREFIX }}
@@ -93,12 +95,14 @@ jobs:
           HAS_TOML=false
           HAS_R2=false
           [[ -n "$GEOIP_PUBLISHER_CONFIG_TOML" ]] && HAS_TOML=true
-          if [[ -n "$R2_BUCKET" && -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" && ( -n "$R2_ACCOUNT_ID" || -n "$R2_ENDPOINT" ) ]]; then
+          if [[ -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" && ( -n "$R2_ACCOUNT_ID" || -n "$CLOUDFLARE_ACCOUNT_ID" || -n "$R2_ENDPOINT" ) ]]; then
+            HAS_R2=true
+          elif [[ -n "$CLOUDFLARE_API_TOKEN" && ( -n "$CLOUDFLARE_ACCOUNT_ID" || -n "$R2_ACCOUNT_ID" ) ]]; then
             HAS_R2=true
           fi
 
           if [[ "$HAS_TOML" == "false" && "$HAS_R2" == "false" ]]; then
-            echo "error: configure either pure-Cloudflare R2 secrets (R2_ACCOUNT_ID/R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) or GEOIP_PUBLISHER_CONFIG_TOML" >&2
+            echo "error: configure either pure-Cloudflare secrets (CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID, or R2 S3 credentials) or GEOIP_PUBLISHER_CONFIG_TOML" >&2
             exit 1
           fi
 

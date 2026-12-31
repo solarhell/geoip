@@ -40,12 +40,16 @@ GitHub Actions (.github/workflows/publish.yml, twice daily)
 
 ### Step 2: Populate R2 via GitHub Actions (Automatic Twice-Daily Updates)
 1. In your GitHub repo -> **Settings -> Secrets and variables -> Actions**:
-   - **Secrets**: `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+   - **Option A (Simplest — 1 Token for both R2 publish & Worker deploy)**:
+     - Secrets: `CLOUDFLARE_API_TOKEN` (with **Workers Scripts: Edit** + **Workers R2 Storage: Edit**) + `CLOUDFLARE_ACCOUNT_ID`
+     - Optional Variable: `R2_BUCKET` (defaults to `geoip-edge-data`)
+   - **Option B (Dedicated R2 S3 API Token)**:
+     - Secrets: `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
    - **Data source** (choose either):
      - Official MaxMind: Secrets `MAXMIND_ACCOUNT_ID` + `MAXMIND_LICENSE_KEY`, **or**
      - Open mirror: Repository Variable `MMDB_MIRROR_BASE` (see root [`README.md`](../../README.md))
 2. Go to **Actions -> Publish GeoIP Databases -> Run workflow**.
-   - `geoip-publisher --publish-edge-r2` compiles all IPv4/IPv6 shards and uploads them to `edge/v1/` in your R2 bucket (typically < 15 seconds on subsequent incremental runs).
+   - `geoip-publisher --publish-edge-r2` compiles all IPv4/IPv6 shards (~63 MB total across ~2,700 shards) and uploads them incrementally to `edge/v1/` in your R2 bucket.
 
 ### Step 3: Deploy the Worker
 Deploy locally:

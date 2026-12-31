@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/solarhell/geoip/internal/cfr2client"
 	"github.com/solarhell/geoip/internal/config"
 	"github.com/solarhell/geoip/internal/edgeshard"
 	"github.com/solarhell/geoip/internal/ossclient"
@@ -31,7 +32,8 @@ func main() {
 	rollbackRev := flag.String("rollback", "", "restore a previous history revision (e.g. 20261230-58c6c234) as index.json across all targets")
 	selectBestDir := flag.String("select-best", "", "select freshest valid DBs across subdirectories of this candidate dir into --data-dir and exit")
 	dataDirFlag := flag.String("data-dir", "", "data directory override (required for --select-best and --publish-edge-r2)")
-	publishEdgeR2 := flag.Bool("publish-edge-r2", false, "compile and publish GEOS v1 edge shards directly to Cloudflare R2 / S3 using R2_* env vars (no publisher.toml required)")
+	publishEdgeR2 := flag.Bool("publish-edge-r2", false, "compile and publish GEOS v1 edge shards directly to Cloudflare R2 / S3 using R2_* or CLOUDFLARE_* env vars (no publisher.toml required)")
+	edgeOutDir := flag.String("edge-out-dir", "", "optional local directory to write compiled GEOS v1 edge shards (with --publish-edge-r2)")
 	edgeShardsFlag := flag.Bool("edge-shards", false, "also compile and publish GEOS v1 edge shards to configured publisher.toml targets")
 	edgePrefix := flag.String("edge-prefix", envOr("R2_EDGE_PREFIX", edgeshard.DefaultEdgePrefix), "object prefix for GEOS v1 edge shards (default edge/v1)")
 	gcGraceDaysFlag := flag.Int("gc-grace-days", config.DefaultGCGraceDays, "retention grace window in days for unreferenced edge shards in --publish-edge-r2 mode")
@@ -81,29 +83,48 @@ func main() {
 		var edgeTargets []edgeshard.Target
 		if *dryRun {
 			edgeTargets = append(edgeTargets, edgeshard.Target{Name: "dry-run-r2", Store: dryStore{}})
+		} else if outDir := strings.TrimSpace(*edgeOutDir); outDir != "" {
+			edgeTargets = append(edgeTargets, edgeshard.Target{Name: "local-dir", Store: localDirStore{root: outDir}})
 		} else {
-			endpoint := strings.TrimSpace(os.Getenv("R2_ENDPOINT"))
-			if endpoint == "" {
-				if acct := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID")); acct != "" {
-					endpoint = fmt.Sprintf("https://%s.r2.cloudflarestorage.com", acct)
-				}
-			}
-			bucket := strings.TrimSpace(os.Getenv("R2_BUCKET"))
+			bucket := envOr("R2_BUCKET", "geoip-edge-data")
 			ak := strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID"))
 			sk := strings.TrimSpace(os.Getenv("R2_SECRET_ACCESS_KEY"))
-			region := envOr("R2_REGION", "auto")
-			store, err := s3client.New(s3client.Config{
-				Endpoint:        endpoint,
-				Region:          region,
-				Bucket:          bucket,
-				AccessKeyID:     ak,
-				AccessKeySecret: sk,
-			})
-			if err != nil {
-				log.Error("init R2/S3 edge target failed", "error", err)
+			acct := envOr("R2_ACCOUNT_ID", os.Getenv("CLOUDFLARE_ACCOUNT_ID"))
+			cfToken := strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN"))
+
+			if ak != "" && sk != "" {
+				endpoint := strings.TrimSpace(os.Getenv("R2_ENDPOINT"))
+				if endpoint == "" && acct != "" {
+					endpoint = fmt.Sprintf("https://%s.r2.cloudflarestorage.com", acct)
+				}
+				region := envOr("R2_REGION", "auto")
+				store, err := s3client.New(s3client.Config{
+					Endpoint:        endpoint,
+					Region:          region,
+					Bucket:          bucket,
+					AccessKeyID:     ak,
+					AccessKeySecret: sk,
+				})
+				if err != nil {
+					log.Error("init R2/S3 edge target failed", "error", err)
+					os.Exit(1)
+				}
+				edgeTargets = append(edgeTargets, edgeshard.Target{Name: "r2-s3", Store: store})
+			} else if cfToken != "" && acct != "" {
+				store, err := cfr2client.New(cfr2client.Config{
+					AccountID: acct,
+					Bucket:    bucket,
+					APIToken:  cfToken,
+				})
+				if err != nil {
+					log.Error("init Cloudflare R2 REST edge target failed", "error", err)
+					os.Exit(1)
+				}
+				edgeTargets = append(edgeTargets, edgeshard.Target{Name: "r2-api", Store: store})
+			} else {
+				log.Error("missing R2 credentials: set either (R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY + R2_ACCOUNT_ID/R2_ENDPOINT) or (CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID)")
 				os.Exit(1)
 			}
-			edgeTargets = append(edgeTargets, edgeshard.Target{Name: "r2", Store: store})
 		}
 
 		res, err := edgeshard.Publish(ctx, edgeshard.PublishOptions{
@@ -277,6 +298,64 @@ func (dryStore) Open(context.Context, string) (io.ReadCloser, error) {
 }
 func (dryStore) ListObjects(context.Context, string) ([]ossclient.ObjectInfo, error) { return nil, nil }
 func (dryStore) DeleteObject(context.Context, string) error                          { return nil }
+
+type localDirStore struct{ root string }
+
+func (l localDirStore) fullPath(key string) string {
+	return filepath.Join(l.root, filepath.FromSlash(key))
+}
+
+func (l localDirStore) PutBytes(_ context.Context, key string, body []byte, _ string, _ bool) error {
+	p := l.fullPath(key)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, body, 0o644)
+}
+
+func (l localDirStore) PutFile(ctx context.Context, key, filePath, contentType string, forbidOverwrite bool) error {
+	b, err := os.ReadFile(filePath)
+	if err != nil {
+		return err
+	}
+	return l.PutBytes(ctx, key, b, contentType, forbidOverwrite)
+}
+
+func (l localDirStore) GetBytes(_ context.Context, key string) ([]byte, error) {
+	return os.ReadFile(l.fullPath(key))
+}
+
+func (l localDirStore) Open(_ context.Context, key string) (io.ReadCloser, error) {
+	return os.Open(l.fullPath(key))
+}
+
+func (l localDirStore) ListObjects(_ context.Context, prefix string) ([]ossclient.ObjectInfo, error) {
+	var out []ossclient.ObjectInfo
+	_ = filepath.WalkDir(l.root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(l.root, p)
+		if err != nil {
+			return nil
+		}
+		key := filepath.ToSlash(rel)
+		if strings.HasPrefix(key, prefix) {
+			info, _ := d.Info()
+			var sz int64
+			if info != nil {
+				sz = info.Size()
+			}
+			out = append(out, ossclient.ObjectInfo{Key: key, Size: sz})
+		}
+		return nil
+	})
+	return out, nil
+}
+
+func (l localDirStore) DeleteObject(_ context.Context, key string) error {
+	return os.Remove(l.fullPath(key))
+}
 
 func envOr(k, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(k)); v != "" {

@@ -226,6 +226,10 @@ func ReadXDBIntervals(path, sourceName, edition string, expectV6 bool) ([]Interv
 		}
 		raw := string(buf[dataPtr : dataPtr+uint32(dataLen)])
 		rec, ok := provider.ParseIP2RegionRecord("", raw, sourceName, edition)
+		// Skip placeholder/unallocated XDB entries (e.g. "Reserved|0|0|0") that carry no ISO country code.
+		if ok && rec.Country == "" {
+			ok = false
+		}
 		cache[k] = parsedEntry{rec: rec, ok: ok}
 		return rec, ok
 	}
