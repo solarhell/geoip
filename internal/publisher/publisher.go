@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/oschwald/maxminddb-golang"
+	"github.com/oschwald/maxminddb-golang/v2"
 
 	"github.com/solarhell/geoip/internal/geoindex"
 	"github.com/solarhell/geoip/internal/ossclient"
@@ -38,9 +38,9 @@ type Options struct {
 	GCGraceDays    int
 	Force          bool
 	AllowDowngrade bool
-	Validate       func(logicalName, path string) error         // defaults to provider.ValidateFile
-	ReadMMDBMeta   func(path string) (string, int64, error)     // defaults to readMMDBMeta
-	Now            func() time.Time                             // defaults to time.Now
+	Validate       func(logicalName, path string) error     // defaults to provider.ValidateFile
+	ReadMMDBMeta   func(path string) (string, int64, error) // defaults to readMMDBMeta
+	Now            func() time.Time                         // defaults to time.Now
 	Logger         *slog.Logger
 }
 
