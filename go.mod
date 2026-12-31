@@ -12,7 +12,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
 	github.com/klauspost/compress v1.21.0
-	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261228051417-e31db9f94e88
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261231051331-f1e134e2ca0e
 	github.com/oschwald/maxminddb-golang v1.13.1
 	golang.org/x/net v0.65.0
 	google.golang.org/protobuf v1.36.12
