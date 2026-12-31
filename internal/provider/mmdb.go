@@ -5,7 +5,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/oschwald/maxminddb-golang"
+	"github.com/oschwald/maxminddb-golang/v2"
 
 	"github.com/solarhell/geoip/internal/model"
 )

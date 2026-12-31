@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
-	"github.com/oschwald/maxminddb-golang"
+	"github.com/oschwald/maxminddb-golang/v2"
 
 	"github.com/solarhell/geoip/internal/model"
 	"github.com/solarhell/geoip/internal/provider"
