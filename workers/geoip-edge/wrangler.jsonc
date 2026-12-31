@@ -1,0 +1,63 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "geoip-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "vars": {
+    // Primary and optional secondary geoipd origins exposed behind Cloudflare Tunnel + Access.
+    // Set these to your private Tunnel hostnames before deploying.
+    "GEOIP_ORIGIN_PRIMARY": "",
+    "GEOIP_ORIGIN_SECONDARY": "",
+    // Observability caller label sent in X-GeoIP-Caller to geoipd ([a-z0-9_-]{1,32}).
+    "GEOIP_CALLER": "geoip-worker",
+    // Edge cache TTL in seconds for public IP GeoRecord entries (strictly clamped to <= 86400s / 24h for MaxMind EULA).
+    "CACHE_TTL_SECONDS": "21600",
+    // Per-upstream request timeout in milliseconds.
+    "UPSTREAM_TIMEOUT_MS": "2500",
+    // CORS Access-Control-Allow-Origin value ("*" allows Chrome/Firefox MV3 extensions including on-click permissions).
+    "CORS_ALLOW_ORIGIN": "*",
+    // Behavior when db_epoch exceeds 29 days: "warn" (mark db_stale=true and skip edge cache) or "reject" (503).
+    "STALE_DB_MODE": "warn"
+  },
+  "secrets": {
+    // Configure via:
+    //   wrangler secret put CF_ACCESS_CLIENT_ID
+    //   wrangler secret put CF_ACCESS_CLIENT_SECRET
+    "required": [
+      "CF_ACCESS_CLIENT_ID",
+      "CF_ACCESS_CLIENT_SECRET"
+    ]
+  },
+  "ratelimits": [
+    {
+      // Single-IP endpoints (/, /api/v1/ip, /api/v1/ip/:ip, /mcp lookup_ip): 30 req/min per client IPv4 /32 or IPv6 /64.
+      "name": "RATE_LIMITER_SINGLE",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      // Batch endpoints (/api/v1/batch, /mcp batch_lookup_ips): stricter limit to prevent scraping.
+      "name": "RATE_LIMITER_BATCH",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 6,
+        "period": 60
+      }
+    }
+  ]
+}

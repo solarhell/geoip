@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local `wrangler dev` (never commit .dev.vars)
+GEOIP_ORIGIN_PRIMARY=https://geoip-origin-1.internal.example.com
+GEOIP_ORIGIN_SECONDARY=https://geoip-origin-2.internal.example.com
+CF_ACCESS_CLIENT_ID=your-service-token-client-id.access
+CF_ACCESS_CLIENT_SECRET=your-service-token-client-secret

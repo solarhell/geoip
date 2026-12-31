@@ -142,6 +142,16 @@ systemctl enable --now geoipd.socket geoipd.service
 systemctl reload geoipd.service  # SIGHUP hot-reload
 ```
 
+## Edge Lookup Worker (`workers/geoip-edge/`)
+
+A Cloudflare Worker edge cache gateway sits in front of `geoipd` (via Cloudflare Tunnel + Cloudflare Access Service Token with primary/secondary HA failover) to serve:
+
+- **Web UI & Content Negotiation**: `GET /` (visitor's own IP, `Cache-Control: private, no-store`), `GET /?ip=8.8.8.8` deep-links, HTML / JSON / `curl` plain-text output.
+- **CORS-enabled REST API**: `GET /api/v1/ip`, `GET /api/v1/ip/:ip`, and `POST /api/v1/batch` (max 4 KB / 20 IPs with deduplication, local 0 ms RFC-special classification, IPv6 `/64` cache coalescing, and concurrent HTTP/2 fan-out).
+- **Agent & MCP Support**: stateless Streamable HTTP `POST /mcp` (`initialize` / `ping` / `tools/list` / `tools/call` exposing `lookup_ip` and `batch_lookup_ips`) and `GET /llms.txt`.
+
+See [`workers/geoip-edge/README.md`](workers/geoip-edge/README.md) for deployment, Cloudflare Tunnel/Access setup, Rate Limiting bindings, and `HTTP-Status` v2.0 extension integration details.
+
 ## Development
 
 ```bash
