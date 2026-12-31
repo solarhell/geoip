@@ -76,44 +76,71 @@ jobs:
           IP2REGION_BASE: ${{ vars.IP2REGION_BASE }}
         run: bash bin/update-sources.sh
 
-      - name: Publish or roll back OSS mirrors
+      - name: Publish OSS mirrors and/or Cloudflare R2 edge shards
         env:
           GEOIP_PUBLISHER_CONFIG_TOML: ${{ secrets.GEOIP_PUBLISHER_CONFIG_TOML }}
           GEOIP_PUBLISHER_ENV: ${{ secrets.GEOIP_PUBLISHER_ENV }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'geoip-edge-data' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_EDGE_PREFIX: ${{ vars.R2_EDGE_PREFIX }}
           ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
           FORCE_PUBLISH: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          if [[ -z "$GEOIP_PUBLISHER_CONFIG_TOML" ]]; then
-            echo "error: secret GEOIP_PUBLISHER_CONFIG_TOML is required" >&2
+          HAS_TOML=false
+          HAS_R2=false
+          [[ -n "$GEOIP_PUBLISHER_CONFIG_TOML" ]] && HAS_TOML=true
+          if [[ -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" && ( -n "$R2_ACCOUNT_ID" || -n "$CLOUDFLARE_ACCOUNT_ID" || -n "$R2_ENDPOINT" ) ]]; then
+            HAS_R2=true
+          elif [[ -n "$CLOUDFLARE_API_TOKEN" && ( -n "$CLOUDFLARE_ACCOUNT_ID" || -n "$R2_ACCOUNT_ID" ) ]]; then
+            HAS_R2=true
+          fi
+
+          if [[ "$HAS_TOML" == "false" && "$HAS_R2" == "false" ]]; then
+            echo "error: configure either pure-Cloudflare secrets (CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID, or R2 S3 credentials) or GEOIP_PUBLISHER_CONFIG_TOML" >&2
             exit 1
           fi
 
-          WORK_DIR="$(mktemp -d)"
-          chmod 0700 "$WORK_DIR"
-          trap 'rm -rf "$WORK_DIR"' EXIT
+          if [[ "$HAS_TOML" == "true" ]]; then
+            WORK_DIR="$(mktemp -d)"
+            chmod 0700 "$WORK_DIR"
+            trap 'rm -rf "$WORK_DIR"' EXIT
 
-          CFG_FILE="${WORK_DIR}/publisher.toml"
-          printf '%s\n' "$GEOIP_PUBLISHER_CONFIG_TOML" > "$CFG_FILE"
-          chmod 0600 "$CFG_FILE"
+            CFG_FILE="${WORK_DIR}/publisher.toml"
+            printf '%s\n' "$GEOIP_PUBLISHER_CONFIG_TOML" > "$CFG_FILE"
+            chmod 0600 "$CFG_FILE"
 
-          if [[ -n "$GEOIP_PUBLISHER_ENV" ]]; then
-            ENV_FILE="${WORK_DIR}/publisher.env"
-            printf '%s\n' "$GEOIP_PUBLISHER_ENV" > "$ENV_FILE"
-            chmod 0600 "$ENV_FILE"
-            set -a
-            # shellcheck disable=SC1090
-            source "$ENV_FILE"
-            set +a
+            if [[ -n "$GEOIP_PUBLISHER_ENV" ]]; then
+              ENV_FILE="${WORK_DIR}/publisher.env"
+              printf '%s\n' "$GEOIP_PUBLISHER_ENV" > "$ENV_FILE"
+              chmod 0600 "$ENV_FILE"
+              set -a
+              # shellcheck disable=SC1090
+              source "$ENV_FILE"
+              set +a
+            fi
+
+            /tmp/geoip-publisher --check-config --config "$CFG_FILE"
+
+            args=(--config "$CFG_FILE" --data-dir /tmp/geoip-data)
+            if [[ -n "$ROLLBACK_REVISION" ]]; then
+              args+=(--rollback "$ROLLBACK_REVISION")
+            elif [[ "$FORCE_PUBLISH" == "true" ]]; then
+              args+=(--force)
+            fi
+
+            /tmp/geoip-publisher "${args[@]}"
           fi
 
-          /tmp/geoip-publisher --check-config --config "$CFG_FILE"
-
-          args=(--config "$CFG_FILE" --data-dir /tmp/geoip-data)
-          if [[ -n "$ROLLBACK_REVISION" ]]; then
-            args+=(--rollback "$ROLLBACK_REVISION")
-          elif [[ "$FORCE_PUBLISH" == "true" ]]; then
-            args+=(--force)
+          if [[ "$HAS_R2" == "true" && -z "$ROLLBACK_REVISION" ]]; then
+            r2_args=(--publish-edge-r2 --data-dir /tmp/geoip-data)
+            if [[ "$FORCE_PUBLISH" == "true" ]]; then
+              r2_args+=(--force)
+            fi
+            /tmp/geoip-publisher "${r2_args[@]}"
           fi
-
-          /tmp/geoip-publisher "${args[@]}"

@@ -86,9 +86,16 @@ func (p *ip2regionProvider) Lookup(ip net.IP) (model.GeoRecord, bool, error) {
 	if err != nil {
 		return model.GeoRecord{}, false, err
 	}
+	rec, ok := ParseIP2RegionRecord(ip.String(), region, p.info.Name, p.info.Edition)
+	return rec, ok, nil
+}
+
+// ParseIP2RegionRecord parses a raw ip2region pipe-delimited value
+// (country|province|city|isp|iso) into a normalized GeoRecord.
+func ParseIP2RegionRecord(ip, region, source, edition string) (model.GeoRecord, bool) {
 	region = strings.TrimSpace(region)
 	if region == "" {
-		return model.GeoRecord{}, false, nil
+		return model.GeoRecord{}, false
 	}
 	parts := strings.Split(region, "|")
 	for len(parts) < 5 {
@@ -112,7 +119,7 @@ func (p *ip2regionProvider) Lookup(ip net.IP) (model.GeoRecord, bool, error) {
 		}
 	}
 	if iso == "" && countryName == "" && city == "" {
-		return model.GeoRecord{}, false, nil
+		return model.GeoRecord{}, false
 	}
 	tz := ""
 	switch iso {
@@ -126,7 +133,7 @@ func (p *ip2regionProvider) Lookup(ip net.IP) (model.GeoRecord, bool, error) {
 		tz = "Asia/Taipei"
 	}
 	rec := model.GeoRecord{
-		IP:          ip.String(),
+		IP:          ip,
 		Country:     iso,
 		CountryName: countryName,
 		Region:      province,
@@ -135,8 +142,8 @@ func (p *ip2regionProvider) Lookup(ip net.IP) (model.GeoRecord, bool, error) {
 		CityNameZh:  city,
 		ISP:         isp,
 		Timezone:    tz,
-		Source:      p.info.Name,
-		DBEdition:   p.info.Edition,
+		Source:      source,
+		DBEdition:   edition,
 	}
-	return rec, true, nil
+	return rec, true
 }

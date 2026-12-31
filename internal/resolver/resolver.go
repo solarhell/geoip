@@ -151,11 +151,13 @@ func (r *Resolver) Lookup(ipStr string) (*geoipv1.LookupResponse, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, canonicalIP)
 	}
 
-	out := mergeAuthoritative(canonicalIP, cityRec, cityOK, countryRec, countryOK, asnRec, asnOK, cnRec, cnOK)
+	out := MergeAuthoritative(canonicalIP, cityRec, cityOK, countryRec, countryOK, asnRec, asnOK, cnRec, cnOK)
 	return &geoipv1.LookupResponse{Resolved: out.ToProto()}, nil
 }
 
-func mergeAuthoritative(
+// MergeAuthoritative combines provider lookups using the authoritative chain:
+// MaxMind City -> MaxMind Country fallback -> MaxMind ASN -> ip2region CN supplement.
+func MergeAuthoritative(
 	ip string,
 	cityRec model.GeoRecord, cityOK bool,
 	countryRec model.GeoRecord, countryOK bool,
